@@ -853,10 +853,14 @@
             <!-- Export -->
             <button
               (click)="exportExcel()"
-              class="flex items-center gap-2 px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-sm font-medium transition-colors cursor-pointer shadow-sm"
+              [disabled]="exporting || filteredResearchers.length === 0"
+              class="flex items-center gap-2 px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-sm font-medium transition-colors cursor-pointer shadow-sm disabled:opacity-50 disabled:cursor-not-allowed"
             >
-              <i class="bi bi-file-earmark-excel text-base"></i>
-              <span class="hidden sm:inline">Export Excel</span>
+              <i
+                class="bi text-base"
+                [ngClass]="exporting ? 'bi-arrow-clockwise animate-spin' : 'bi-file-earmark-excel'"
+              ></i>
+              <span class="hidden sm:inline">{{ exporting ? "กำลังส่งออก..." : "Export Excel" }}</span>
               <span class="sm:hidden">Excel</span>
             </button>
 

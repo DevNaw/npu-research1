@@ -12,8 +12,23 @@ import Swal from 'sweetalert2';
 import { Funding } from '../../models/funding.model';
 import { FundingService } from '../../services/funding.service';
 import { MainComponent } from '../../shared/layouts/main/main.component';
+import { firstValueFrom } from 'rxjs';
+import {
+  DuplicateResearchItem,
+  ResearchTypeApi,
+} from '../../models/duplicate-check.model';
 
 const FIRST_AUTHOR = 'หัวหน้าโครงการ';
+const RESEARCH_TYPE: ResearchTypeApi = 'PROJECT';
+
+/** ทำให้ชื่อที่ต่างกันแค่ช่องว่าง/ตัวพิมพ์ กลายเป็นค่าเดียวกัน (ใช้ระบุว่าช่องไหนซ้ำ) */
+function normalizeTitle(v: string | null | undefined): string {
+  return (v ?? '')
+    .normalize('NFC')
+    .replace(/\u0E4D\u0E32/g, '\u0E33') // นิคหิต+สระอา → สระอำ
+    .replace(/[\s\u00A0\u200B-\u200D\u2060\uFEFF]+/g, '')
+    .toLowerCase();
+}
 
 const DEFAULT_RESEARCH: ResearchProjectData = {
   id: 0,
@@ -96,6 +111,15 @@ export class UserAddResearchComponent {
 
   searchSubSub = '';
   thaiYears: number[] = [];
+
+  /** ===== ตรวจชื่อซ้ำ ===== */
+  submitting = false;
+  dupChecking = false;
+  dupSameType: DuplicateResearchItem[] = [];
+  dupOtherType: DuplicateResearchItem[] = [];
+  dupField = { th: false, en: false };
+  private dupSeq = 0;
+  private dupCheckedKey = '';
 
   constructor(
     private route: ActivatedRoute,
@@ -424,10 +448,137 @@ export class UserAddResearchComponent {
     this.projectData.contract_file = null;
   }
 
-  submit() {
+  // =========== ตรวจชื่อซ้ำ ==========
+  onTitleChange(): void {
+    // แก้ชื่อเมื่อไหร่ ผลเดิมถือว่าใช้ไม่ได้ → ล้าง แล้วเช็คใหม่ตอน blur / submit
+    this.dupSeq++;
+    this.dupChecking = false;
+    this.dupCheckedKey = '';
+    this.dupSameType = [];
+    this.dupOtherType = [];
+    this.dupField = { th: false, en: false };
+  }
+
+  /**
+   * เรียก API check-duplicate แล้วแยกผลเป็น ซ้ำประเภทเดียวกัน (บล็อก) / ซ้ำประเภทอื่น (เตือน)
+   * คืนค่า true = มีชื่อซ้ำกับโครงการวิจัยอื่น → ห้ามบันทึก
+   * ถ้าเรียก API ไม่สำเร็จจะไม่บล็อก (ให้ backend เป็นด่านสุดท้ายตอนบันทึก)
+   */
+  async checkDuplicateTitle(force = false): Promise<boolean> {
+    const th = (this.projectData.title_th ?? '').trim();
+    const en = (this.projectData.title_en ?? '').trim();
+
+    if (!th && !en) {
+      this.onTitleChange();
+      return false;
+    }
+
+    const key = `${normalizeTitle(th)}|${normalizeTitle(en)}`;
+    if (!force && key === this.dupCheckedKey) {
+      return this.dupSameType.length > 0;
+    }
+
+    const seq = ++this.dupSeq;
+    this.dupChecking = true;
+
+    try {
+      const res = await firstValueFrom(
+        this.service.checkDuplicate({
+          research_type: RESEARCH_TYPE,
+          ...(th ? { title_th: th } : {}),
+          ...(en ? { title_en: en } : {}),
+        })
+      );
+
+      // ผู้ใช้พิมพ์ต่อระหว่างรอผล → ทิ้งผลเก่า
+      if (seq !== this.dupSeq) return this.dupSameType.length > 0;
+
+      // ตอนแก้ไข ไม่นับตัวเอง
+      const list = (res.data?.result ?? []).filter(
+        (r) => !(this.isEdit && r.id === this.projectData.id)
+      );
+
+      this.dupSameType = list.filter(
+        (r) => r.same_type || r.research_type === RESEARCH_TYPE
+      );
+      this.dupOtherType = list.filter((r) => !this.dupSameType.includes(r));
+
+      const nTh = normalizeTitle(th);
+      const nEn = normalizeTitle(en);
+      this.dupField = {
+        th: !!nTh && this.dupSameType.some((r) => normalizeTitle(r.title_th) === nTh),
+        en:
+          !!nEn &&
+          nEn !== '-' &&
+          this.dupSameType.some((r) => normalizeTitle(r.title_en) === nEn),
+      };
+      // API บอกว่าซ้ำแต่จับคู่ช่องไม่ได้ (เช่น backend normalize ต่างจากเรา) → ไฮไลต์ช่องไทย
+      if (this.dupSameType.length && !this.dupField.th && !this.dupField.en) {
+        this.dupField.th = !!th;
+      }
+
+      this.dupCheckedKey = key;
+      return this.dupSameType.length > 0;
+    } catch (err) {
+      console.error('ตรวจสอบชื่อซ้ำไม่สำเร็จ', err);
+      this.dupCheckedKey = '';
+      return false;
+    } finally {
+      if (seq === this.dupSeq) this.dupChecking = false;
+    }
+  }
+
+  dupTitle(r: DuplicateResearchItem): string {
+    return r.title_th && r.title_th !== '-' ? r.title_th : r.title_en || '-';
+  }
+
+  typeLabel(type: ResearchTypeApi): string {
+    const map: Record<ResearchTypeApi, string> = {
+      PROJECT: 'โครงการวิจัย',
+      ARTICLE: 'บทความ',
+      INNOVATION: 'นวัตกรรม',
+    };
+    return map[type] ?? type;
+  }
+
+  /** เปิดผลงานที่ซ้ำในแท็บใหม่ (ฟอร์มที่กรอกอยู่จะไม่หาย) */
+  openDuplicate(r: DuplicateResearchItem): void {
+    const routeMap: Record<ResearchTypeApi, string> = {
+      PROJECT: 'project',
+      ARTICLE: 'article',
+      INNOVATION: 'innovation',
+    };
+    const url = this.router.serializeUrl(
+      this.router.createUrlTree(['/performance', routeMap[r.research_type], r.id])
+    );
+    window.open(url, '_blank');
+  }
+
+  async submit() {
+    if (this.submitting) return;
     if (!this.validateForm()) {
       return;
     }
+
+    this.submitting = true;
+    const blocked = await this.checkDuplicateTitle(true);
+
+    if (blocked) {
+      this.submitting = false;
+      const first = this.dupSameType[0];
+      Swal.fire({
+        icon: 'warning',
+        title: 'ชื่องานวิจัยซ้ำ',
+        html: `มีโครงการวิจัยชื่อนี้อยู่แล้ว ${this.dupSameType.length} รายการ<br>
+          <small style="color:#888">เช่น ${first.research_code ?? ''} ${this.dupTitle(first)}</small><br><br>
+          กรุณาเปลี่ยนชื่องานวิจัยก่อนบันทึก`,
+        confirmButtonColor: '#f2cb05',
+        confirmButtonText: 'รับทราบ',
+      });
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+      return;
+    }
+
     const formData = this.buildFormData();
 
     Swal.fire({
@@ -439,9 +590,9 @@ export class UserAddResearchComponent {
     const request$ = this.isEdit
       ? this.service.updateProject(this.projectData.id, formData)
       : this.service.createProject(formData);
-      console.log('formData', formData);
     request$.subscribe({
       next: (res: any) => {
+        this.submitting = false;
         Swal.fire({
           icon: 'success',
           title: this.isEdit ? 'อัพเดทสำเร็จ' : 'บันทึกสำเร็จ',
@@ -464,6 +615,7 @@ export class UserAddResearchComponent {
       },
       error: (err) => {
         console.error(err);
+        this.submitting = false;
         Swal.fire({
           icon: 'error',
           title: this.isEdit ? 'อัพเดทไม่สำเร็จ' : 'บันทึกไม่สำเร็จ',
@@ -530,8 +682,6 @@ export class UserAddResearchComponent {
     optional('funding_code', d.funding_code);
     optional('funding_id', d.funding_id);
 
-    console.log('funding_id', d.funding_id);
-
     this.internalRow
       .filter((r) => r.researcher_id)
       .forEach((r, i) => {
@@ -564,6 +714,7 @@ export class UserAddResearchComponent {
     (this.selectedContractFileName = ''), (this.selectedMajor = null);
     this.selectedSub = null;
     this.searchMajor = '';
+    this.onTitleChange();
   }
 
   goToResearchDetail() {
@@ -698,7 +849,6 @@ export class UserAddResearchComponent {
 
   filteredSubSubs() {
     if (!this.selectedSub) return [];
-    console.log(this.selectedSub.children);
 
     return (this.selectedSub.children || []).filter((ss: Child) =>
       (ss.name_th || '')
@@ -757,8 +907,12 @@ export class UserAddResearchComponent {
       // อัปเดต cursor
       textarea.selectionStart = textarea.selectionEnd = start + tab.length;
   
-      // sync กับ ngModel
-      this.projectData.abstract = textarea.value;
+      // sync กับ ngModel ตามช่องที่กำลังพิมพ์อยู่
+      if (this.abstractType === 'en') {
+        this.projectData.abstract_en = textarea.value;
+      } else {
+        this.projectData.abstract = textarea.value;
+      }
     }
   }
 }

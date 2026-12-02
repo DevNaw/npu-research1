@@ -13,6 +13,10 @@ import { ResearcherResponse } from '../models/researchers.model';
 import { InnovationResponse } from '../models/innovation-public.model';
 import { ProjectResponse } from '../models/project-public.model';
 import { ArticleResponse } from '../models/article-public.model';
+import {
+  DuplicateCheckRequest,
+  DuplicateCheckResponse,
+} from '../models/duplicate-check.model';
 
 export type ResearchType = 'project' | 'article' | 'innovation';
 
@@ -143,6 +147,14 @@ export class ResearchService {
           )
         )
       );
+  }
+
+  // ======= ตรวจชื่อผลงานซ้ำ (ใช้ได้ทั้ง PROJECT / ARTICLE / INNOVATION) ======
+  checkDuplicate(body: DuplicateCheckRequest): Observable<DuplicateCheckResponse> {
+    return this.http.post<DuplicateCheckResponse>(
+      `${this.baseUrl}/research/check-duplicate`,
+      body
+    );
   }
 
   // Subject Area

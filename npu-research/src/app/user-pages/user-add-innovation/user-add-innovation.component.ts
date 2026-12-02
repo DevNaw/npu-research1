@@ -18,8 +18,56 @@ import {
 import { Funding } from '../../models/funding.model';
 import { FundingService } from '../../services/funding.service';
 import { MainComponent } from '../../shared/layouts/main/main.component';
+import { firstValueFrom } from 'rxjs';
+import {
+  DuplicateResearchItem,
+  ResearchTypeApi,
+} from '../../models/duplicate-check.model';
+import { ResearchProjectData } from '../../models/researchs-detai.model';
 
 const FIRST_AUTHOR = 'หัวหน้าโครงการ';
+const RESEARCH_TYPE: ResearchTypeApi = 'INNOVATION';
+
+/** ทำให้ชื่อที่ต่างกันแค่ช่องว่าง/ตัวพิมพ์ กลายเป็นค่าเดียวกัน (ใช้ระบุว่าช่องไหนซ้ำ) */
+function normalizeTitle(v: string | null | undefined): string {
+  return (v ?? '')
+    .normalize('NFC')
+    .replace(/\u0E4D\u0E32/g, '\u0E33') // นิคหิต+สระอา → สระอำ
+    .replace(/[\s\u00A0\u200B-\u200D\u2060\uFEFF]+/g, '')
+    .toLowerCase();
+}
+
+const DEFAULT_RESEARCH: ResearchProjectData = {
+  id: 0,
+  title_th: '',
+  title_en: '',
+  abstract: '',
+  abstract_en: '',
+  keywords: [],
+  year: '',
+  status: '',
+  published_date: '',
+  call_other: null,
+  image: '',
+  source_funds: '',
+  name_funding: '',
+  budget_amount: '',
+  year_received_budget: 0,
+  research_area: '',
+  usable_area: '',
+  start_date: '',
+  end_date: '',
+  responsibilities: '',
+  subject_area_id: 0,
+  internal_members: [{ user_id: 0, role: '', no: '' }],
+  external_members: [{ full_name: '', role: '', organization: '', no: '' }],
+  full_report: null,
+  contract_file: null,
+  oecd_id: 0,
+  funding_code: '',
+  funding_id: null,
+};
+
 
 export const DEFAULT_INNOVATION: ResearchInnovationDetail = {
   research_id: 0,
@@ -119,6 +167,15 @@ export class UserAddInnovationComponent {
   keywords: string[] = [];
 
   showWeightModal = false;
+
+  /** ===== ตรวจชื่อซ้ำ ===== */
+  submitting = false;
+  dupChecking = false;
+  dupSameType: DuplicateResearchItem[] = [];
+  dupOtherType: DuplicateResearchItem[] = [];
+  dupField = { th: false, en: false };
+  private dupSeq = 0;
+  private dupCheckedKey = '';
 
   constructor(
     private route: ActivatedRoute,
@@ -300,7 +357,7 @@ export class UserAddInnovationComponent {
       Swal.fire({
         icon: 'warning',
         title: 'เลือกซ้ำไม่ได้',
-        text: 'ผู้ร่วมโครงการคนนี้ถูกเลือกแล้ว Optionแล้ว',
+        text: 'ผู้ร่วมโครงการคนนี้ถูกเลือกแล้ว',
         confirmButtonColor: '#3085d6',
       });
       return;
@@ -396,8 +453,137 @@ export class UserAddInnovationComponent {
     this.selectedImagesFile.splice(index, 1);
   }
 
-  submit() {
+  // =========== ตรวจชื่อซ้ำ ==========
+  onTitleChange(): void {
+    // แก้ชื่อเมื่อไหร่ ผลเดิมถือว่าใช้ไม่ได้ → ล้าง แล้วเช็คใหม่ตอน blur / submit
+    this.dupSeq++;
+    this.dupChecking = false;
+    this.dupCheckedKey = '';
+    this.dupSameType = [];
+    this.dupOtherType = [];
+    this.dupField = { th: false, en: false };
+  }
+
+  /**
+   * เรียก API check-duplicate แล้วแยกผลเป็น ซ้ำประเภทเดียวกัน (บล็อก) / ซ้ำประเภทอื่น (เตือน)
+   * คืนค่า true = มีชื่อซ้ำกับโครงการวิจัยอื่น → ห้ามบันทึก
+   * ถ้าเรียก API ไม่สำเร็จจะไม่บล็อก (ให้ backend เป็นด่านสุดท้ายตอนบันทึก)
+   */
+  async checkDuplicateTitle(force = false): Promise<boolean> {
+    const th = (this.projectData.title_th ?? '').trim();
+    const en = (this.projectData.title_en ?? '').trim();
+
+    if (!th && !en) {
+      this.onTitleChange();
+      return false;
+    }
+
+    const key = `${normalizeTitle(th)}|${normalizeTitle(en)}`;
+    if (!force && key === this.dupCheckedKey) {
+      return this.dupSameType.length > 0;
+    }
+
+    const seq = ++this.dupSeq;
+    this.dupChecking = true;
+
+    try {
+      const res = await firstValueFrom(
+        this.service.checkDuplicate({
+          research_type: RESEARCH_TYPE,
+          ...(th ? { title_th: th } : {}),
+          ...(en ? { title_en: en } : {}),
+          ...(this.isEdit && this.projectData.research_id
+            ? { exclude_id: this.projectData.research_id }
+            : {}),
+        })
+      );
+
+      // ผู้ใช้พิมพ์ต่อระหว่างรอผล → ทิ้งผลเก่า
+      if (seq !== this.dupSeq) return this.dupSameType.length > 0;
+
+      // backend ตัดตัวเองออกให้แล้วผ่าน exclude_id — กรองซ้ำอีกชั้นกันพลาด
+      const list = (res.data?.result ?? []).filter(
+        (r) => !(this.isEdit && r.id === this.projectData.research_id)
+      );
+
+      this.dupSameType = list.filter(
+        (r) => r.same_type || r.research_type === RESEARCH_TYPE
+      );
+      this.dupOtherType = list.filter((r) => !this.dupSameType.includes(r));
+
+      const nTh = normalizeTitle(th);
+      const nEn = normalizeTitle(en);
+      this.dupField = {
+        th: !!nTh && this.dupSameType.some((r) => normalizeTitle(r.title_th) === nTh),
+        en:
+          !!nEn &&
+          nEn !== '-' &&
+          this.dupSameType.some((r) => normalizeTitle(r.title_en) === nEn),
+      };
+      // API บอกว่าซ้ำแต่จับคู่ช่องไม่ได้ (เช่น backend normalize ต่างจากเรา) → ไฮไลต์ช่องไทย
+      if (this.dupSameType.length && !this.dupField.th && !this.dupField.en) {
+        this.dupField.th = !!th;
+      }
+
+      this.dupCheckedKey = key;
+      return this.dupSameType.length > 0;
+    } catch (err) {
+      console.error('ตรวจสอบชื่อซ้ำไม่สำเร็จ', err);
+      this.dupCheckedKey = '';
+      return false;
+    } finally {
+      if (seq === this.dupSeq) this.dupChecking = false;
+    }
+  }
+
+  dupTitle(r: DuplicateResearchItem): string {
+    return r.title_th && r.title_th !== '-' ? r.title_th : r.title_en || '-';
+  }
+
+  typeLabel(type: ResearchTypeApi): string {
+    const map: Record<ResearchTypeApi, string> = {
+      PROJECT: 'โครงการวิจัย',
+      ARTICLE: 'บทความ',
+      INNOVATION: 'นวัตกรรม',
+    };
+    return map[type] ?? type;
+  }
+
+  /** เปิดผลงานที่ซ้ำในแท็บใหม่ (ฟอร์มที่กรอกอยู่จะไม่หาย) */
+  openDuplicate(r: DuplicateResearchItem): void {
+    const routeMap: Record<ResearchTypeApi, string> = {
+      PROJECT: 'project',
+      ARTICLE: 'article',
+      INNOVATION: 'innovation',
+    };
+    const url = this.router.serializeUrl(
+      this.router.createUrlTree(['/performance', routeMap[r.research_type], r.id])
+    );
+    window.open(url, '_blank');
+  }
+
+  async submit() {
+    if (this.submitting) return;
     if (!this.validateForm()) {
+      return;
+    }
+
+    this.submitting = true;
+    const blocked = await this.checkDuplicateTitle(true);
+
+    if (blocked) {
+      this.submitting = false;
+      const first = this.dupSameType[0];
+      Swal.fire({
+        icon: 'warning',
+        title: 'ชื่อนวัตกรรมซ้ำ',
+        html: `มีนวัตกรรมสิ่งประดิษฐ์ชื่อนี้อยู่แล้ว ${this.dupSameType.length} รายการ<br>
+          <small style="color:#888">เช่น ${first.research_code ?? ''} ${this.dupTitle(first)}</small><br><br>
+          กรุณาเปลี่ยนชื่อนวัตกรรมก่อนบันทึก`,
+        confirmButtonColor: '#f2cb05',
+        confirmButtonText: 'รับทราบ',
+      });
+      window.scrollTo({ top: 0, behavior: 'smooth' });
       return;
     }
 
@@ -415,6 +601,7 @@ export class UserAddInnovationComponent {
 
     request$.subscribe({
       next: (res: any) => {
+        this.submitting = false;
         Swal.fire({
           icon: 'success',
           title: this.isEdit ? 'อัพเดทสำเร็จ' : 'บันทึกสำเร็จ',
@@ -444,6 +631,7 @@ export class UserAddInnovationComponent {
       },
       error: (err) => {
         console.error(err);
+        this.submitting = false;
         Swal.fire({
           icon: 'error',
           title: this.isEdit ? 'อัพเดทไม่สำเร็จ' : 'บันทึกไม่สำเร็จ',
@@ -543,6 +731,7 @@ export class UserAddInnovationComponent {
     this.selectedImagesFile = [];
     this.selectedSub = null;
     this.searchMajor = '';
+    this.onTitleChange();
   }
 
   goToResearchDetail() {
@@ -773,7 +962,12 @@ export class UserAddInnovationComponent {
 
       textarea.selectionStart = textarea.selectionEnd = start + tab.length;
 
-      this.projectData.abstract = textarea.value;
+      // sync กับ ngModel ตามช่องที่กำลังพิมพ์อยู่
+      if (this.abstractType === 'en') {
+        this.projectData.abstract_en = textarea.value;
+      } else {
+        this.projectData.abstract = textarea.value;
+      }
     }
   }
 }

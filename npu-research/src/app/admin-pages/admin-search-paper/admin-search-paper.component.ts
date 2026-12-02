@@ -14,7 +14,6 @@ import { Funding } from '../../models/funding.model';
 import { FundingService } from '../../services/funding.service';
 import Swal from 'sweetalert2';
 import * as XLSX from 'xlsx';
-import { saveAs } from 'file-saver';
 import { Color, LegendPosition, ScaleType } from '@swimlane/ngx-charts';
 import { BUDDHIST_DATE_FORMATS, BuddhistDateAdapter } from '../../services/buddhist-date-adapter';
 import { DateAdapter, MAT_DATE_FORMATS, MAT_DATE_LOCALE } from '@angular/material/core';
@@ -104,6 +103,7 @@ export class AdminSearchPaperComponent {
   pageSize = 10;
   isSearched = false;
   loading = false;
+  exporting = false;
 
   // ── Chart ──────────────────────────────────────────────────
   single: { name: string; value: number; main_oecd_name?: string }[] = [];
@@ -634,49 +634,474 @@ export class AdminSearchPaperComponent {
   // Export
   // ============================================================
 
-  exportExcel() {
+  exportExcel(): void {
     if (!this.filteredResearchers || this.filteredResearchers.length === 0) {
       Swal.fire('ไม่มีข้อมูลให้ Export', '', 'warning');
       return;
     }
+    if (this.exporting) return;
 
-    const data = this.filteredResearchers.map((e, index) => ({
-      '#': index + 1,
-      รหัส: e.code || '-',
-      ชื่องานวิจัย: e.title_th || e.title_en || '-',
-      ประเภทแหล่งทุน: e.funding?.source_funds || '-',
-      ชื่อแหล่งทุน: e.funding?.funding_name || '-',
-      ชื่อเจ้าของผลงาน: e.own?.name || '-',
-      ประเภท:
-        this.getTypeLabel(e.type) === 'บทความ'
-          ? e.article_type
-          : this.getTypeLabel(e.type),
-    }));
+    this.exporting = true;
 
-    const worksheet: XLSX.WorkSheet = XLSX.utils.json_to_sheet(data);
+    // ปล่อยให้ปุ่มขึ้น spinner ก่อน แล้วค่อยสร้างไฟล์
+    setTimeout(() => {
+      try {
+        const items: any[] = this.filteredResearchers;
+        const wb = XLSX.utils.book_new();
 
-    worksheet['!cols'] = Object.keys(data[0]).map((key) => ({
-      wch:
-        Math.max(
-          key.length,
-          ...data.map((row) =>
-            (row as any)[key] ? (row as any)[key].toString().length : 0
-          )
-        ) + 5,
-    }));
+        // 1) สรุป
+        XLSX.utils.book_append_sheet(wb, this.buildSummarySheet(items), 'สรุป');
 
-    const workbook: XLSX.WorkBook = {
-      Sheets: { Research: worksheet },
-      SheetNames: ['Research'],
+        // 2) รายการทั้งหมด (1 แถว = 1 ผลงาน)
+        const mainRows = items.map((r, i) => this.buildMainRow(r, i));
+        XLSX.utils.book_append_sheet(
+          wb,
+          this.makeSheet(mainRows, ['บทคัดย่อ (ไทย)', 'บทคัดย่อ (อังกฤษ)']),
+          'รายการทั้งหมด'
+        );
+
+        // 3) รายละเอียดเฉพาะแต่ละประเภท
+        const typeSheets: { type: string; name: string }[] = [
+          { type: 'PROJECT', name: 'โครงการวิจัย' },
+          { type: 'ARTICLE', name: 'บทความ-วารสาร' },
+          { type: 'INNOVATION', name: 'นวัตกรรม' },
+        ];
+        for (const t of typeSheets) {
+          const rows = items
+            .filter((r) => (r.type ?? r.research_type) === t.type)
+            .map((r, i) => this.buildTypeRow(r, i));
+          if (rows.length) {
+            XLSX.utils.book_append_sheet(
+              wb,
+              this.makeSheet(rows, ['หลักการและที่มา', 'บทคัดย่อ']),
+              t.name
+            );
+          }
+        }
+
+        // 4) ผู้ร่วมงาน (1 แถว = 1 คน)
+        const memberRows = this.buildMemberRows(items);
+        if (memberRows.length) {
+          XLSX.utils.book_append_sheet(wb, this.makeSheet(memberRows), 'ผู้ร่วมงาน');
+        }
+
+        // 5) สรุปตามสาขา OECD (จากกราฟ)
+        if (this.single.length) {
+          const oecdRows = this.single.map((s, i) => ({
+            ลำดับ: i + 1,
+            'สาขา OECD': s.name,
+            'สาขาหลัก': s.main_oecd_name || '-',
+            'จำนวนผลงาน': s.value,
+            'ร้อยละ':
+              this.totalResearchers > 0
+                ? +((s.value / this.totalResearchers) * 100).toFixed(2)
+                : 0,
+          }));
+          XLSX.utils.book_append_sheet(wb, this.makeSheet(oecdRows), 'สรุปตาม OECD');
+        }
+
+        XLSX.writeFile(wb, `ผลงานวิจัย_${this.fileDateStamp()}.xlsx`);
+      } catch (err) {
+        console.error('Export Excel failed:', err);
+        Swal.fire('ส่งออกไม่สำเร็จ', 'เกิดข้อผิดพลาดระหว่างสร้างไฟล์ Excel', 'error');
+      } finally {
+        this.exporting = false;
+      }
+    }, 50);
+  }
+
+  // ── Export: แถวหลัก ────────────────────────────────────────
+  private buildMainRow(r: any, i: number): Record<string, any> {
+    const d = this.detailOf(r);
+    const internal = this.sortMembers(r.internal_members);
+    const external = this.sortMembers(r.external_members);
+    const oecd = this.oecdInfo(r);
+
+    return {
+      ลำดับ: i + 1,
+      'รหัสผลงาน': this.cell(r.code ?? r.research_code),
+      'ประเภทผลงาน': this.typeLabelOf(r),
+      'ประเภทย่อย': this.subTypeLabelOf(r),
+      'ชื่อผลงาน (ไทย)': this.cell(r.title_th),
+      'ชื่อผลงาน (อังกฤษ)': this.cell(r.title_en),
+      'ปี (พ.ศ.)': this.toNumber(r.year),
+      'วันที่เผยแพร่': this.thaiDate(r.published_date),
+      'สถานะ': this.cell(r.status ?? d.status),
+      'ประเภทแหล่งทุน': this.cell(
+        r.funding?.source_funds ?? r.source_funds ?? d.source_funds
+      ),
+      'ชื่อแหล่งทุน': this.cell(
+        r.funding?.funding_name ?? r.funding_name ?? d.name_funding
+      ),
+      'งบประมาณ (บาท)': this.toNumber(d.budget_amount ?? r.budget_amount),
+      'ปีที่ได้รับทุน (พ.ศ.)': this.toNumber(
+        d.year_received_budget ?? r.year_received_budget
+      ),
+      'เจ้าของผลงาน': this.cell(r.own?.name),
+      'บทบาทเจ้าของผลงาน': this.cell(r.own?.role),
+      'ผู้ร่วมงานภายใน': this.memberList(internal),
+      'ผู้ร่วมงานภายนอก': this.memberList(external, true),
+      'จำนวนผู้ร่วมงาน (คน)': internal.length + external.length,
+      'สาขา OECD หลัก': oecd.main,
+      'สาขา OECD ย่อย': oecd.sub,
+      'สาขา OECD ที่เกี่ยวข้อง': oecd.child,
+      'คำสำคัญ': this.keywordsOf(r),
+      'ผู้บันทึก': this.cell(r.created_by),
+      'วันที่บันทึกข้อมูล': this.thaiDate(r.created_at, true),
+      'บทคัดย่อ (ไทย)': this.cell(r.abstract ?? d.abstract),
+      'บทคัดย่อ (อังกฤษ)': this.cell(r.abstract_en ?? d.abstract_en),
+    };
+  }
+
+  // ── Export: แถวรายละเอียดตามประเภท ─────────────────────────
+  private buildTypeRow(r: any, i: number): Record<string, any> {
+    return {
+      ลำดับ: i + 1,
+      'รหัสผลงาน': this.cell(r.code ?? r.research_code),
+      'ประเภทย่อย': this.subTypeLabelOf(r),
+      'ชื่อผลงาน (ไทย)': this.cell(r.title_th),
+      'ชื่อผลงาน (อังกฤษ)': this.cell(r.title_en),
+      'เจ้าของผลงาน': this.cell(r.own?.name),
+      ...this.flattenDetail(this.detailOf(r)),
+    };
+  }
+
+  // ── Export: ผู้ร่วมงาน ──────────────────────────────────────
+  private buildMemberRows(items: any[]): Record<string, any>[] {
+    const rows: Record<string, any>[] = [];
+
+    for (const r of items) {
+      const base = {
+        'รหัสผลงาน': this.cell(r.code ?? r.research_code),
+        'ชื่อผลงาน': this.cell(r.title_th && r.title_th !== '-' ? r.title_th : r.title_en),
+        'ประเภทผลงาน': this.typeLabelOf(r),
+      };
+
+      this.sortMembers(r.internal_members).forEach((m, idx) =>
+        rows.push({
+          ...base,
+          'ลำดับในทีม': idx + 1,
+          'ชื่อ - นามสกุล': this.memberName(m),
+          'กลุ่ม': 'ภายใน',
+          'บทบาท': this.cell(m.role),
+          'หน่วยงาน': this.cell(m.organization ?? m.organization_name ?? m.faculty),
+        })
+      );
+
+      this.sortMembers(r.external_members).forEach((m, idx) =>
+        rows.push({
+          ...base,
+          'ลำดับในทีม': idx + 1,
+          'ชื่อ - นามสกุล': this.memberName(m),
+          'กลุ่ม': 'ภายนอก',
+          'บทบาท': this.cell(m.role),
+          'หน่วยงาน': this.cell(m.organization),
+        })
+      );
+    }
+
+    return rows.map((row, i) => ({ ลำดับ: i + 1, ...row }));
+  }
+
+  // ── Export: ชีตสรุป ─────────────────────────────────────────
+  private buildSummarySheet(items: any[]): XLSX.WorkSheet {
+    const total = items.length;
+    const pct = (n: number) => (total > 0 ? +((n / total) * 100).toFixed(2) : 0);
+
+    const countBy = (fn: (r: any) => string) => {
+      const map = new Map<string, number>();
+      items.forEach((r) => {
+        const key = fn(r) || '-';
+        map.set(key, (map.get(key) ?? 0) + 1);
+      });
+      return [...map.entries()].sort((a, b) => b[1] - a[1]);
     };
 
-    const excelBuffer: any = XLSX.write(workbook, {
-      bookType: 'xlsx',
-      type: 'array',
+    const dateFrom = this.customDateStart ?? this.dateRange.start;
+    const dateTo = this.customDateEnd ?? this.dateRange.end;
+    const oecdPath = [
+      this.selectedMajor?.name_th,
+      this.selectedSub?.name_th,
+      this.selectedSubSub?.name_th,
+    ]
+      .filter(Boolean)
+      .join(' > ');
+
+    const aoa: any[][] = [
+      ['รายงานผลงานวิจัย / ผลงานตีพิมพ์ / นวัตกรรม'],
+      ['วันที่ส่งออก', this.thaiDate(new Date(), true)],
+      [],
+      ['เงื่อนไขการค้นหา'],
+      ['คำค้นหา', this.researchItems?.trim() || '-'],
+      [
+        'ประเภท',
+        [this.selectedType, this.selectedSubType].filter(Boolean).join(' / ') || 'ทั้งหมด',
+      ],
+      ['หน่วยงาน', this.selectedAgency?.faculty || 'ทั้งหมด'],
+      ['แหล่งทุน', this.selectedFunding || 'ทั้งหมด'],
+      ['ชื่อแหล่งทุน', this.selectedFundingSource?.funding_name || '-'],
+      ['ปี (พ.ศ.)', this.selectedYear || 'ทั้งหมด'],
+      [
+        'ช่วงวันที่',
+        dateFrom || dateTo
+          ? `${dateFrom ? this.thaiDate(dateFrom) : '...'} ถึง ${dateTo ? this.thaiDate(dateTo) : '...'}`
+          : 'ทั้งหมด',
+      ],
+      ['สาขา OECD', oecdPath || 'ทั้งหมด'],
+      ['ค้นหาในตาราง', this.searchText?.trim() || '-'],
+      [],
+      ['จำนวนผลงานที่ส่งออก', total],
+      [],
+      ['จำแนกตามประเภทผลงาน', 'จำนวน', 'ร้อยละ'],
+      ...countBy((r) => this.typeLabelOf(r)).map(([k, n]) => [k, n, pct(n)]),
+      [],
+      ['จำแนกตามประเภทแหล่งทุน', 'จำนวน', 'ร้อยละ'],
+      ...countBy((r) => r.funding?.source_funds ?? r.source_funds).map(([k, n]) => [
+        k,
+        n,
+        pct(n),
+      ]),
+      [],
+      ['จำแนกตามปี (พ.ศ.)', 'จำนวน', 'ร้อยละ'],
+      ...countBy((r) => (r.year ? String(r.year) : '-'))
+        .sort((a, b) => b[0].localeCompare(a[0]))
+        .map(([k, n]) => [k, n, pct(n)]),
+      [],
+      ['ชีตในไฟล์นี้', 'คำอธิบาย'],
+      ['รายการทั้งหมด', 'ข้อมูลหลักของทุกผลงาน (1 แถว = 1 ผลงาน)'],
+      ['โครงการวิจัย / บทความ-วารสาร / นวัตกรรม', 'รายละเอียดเฉพาะของแต่ละประเภท'],
+      ['ผู้ร่วมงาน', 'รายชื่อเจ้าของผลงานและผู้ร่วมงาน (1 แถว = 1 คน)'],
+      ['สรุปตาม OECD', 'จำนวนผลงานตามสาขา OECD จากกราฟ'],
+    ];
+
+    const ws = XLSX.utils.aoa_to_sheet(aoa);
+    ws['!cols'] = [{ wch: 40 }, { wch: 50 }, { wch: 10 }];
+    ws['!merges'] = [{ s: { r: 0, c: 0 }, e: { r: 0, c: 2 } }];
+    return ws;
+  }
+
+  // ── Export: helpers ─────────────────────────────────────────
+  private readonly EXCEL_MAX_CELL = 32000; // Excel รับได้ไม่เกิน 32,767 ตัวอักษรต่อช่อง
+
+  private readonly DETAIL_SKIP = new Set([
+    'id',
+    'output_id',
+    'created_at',
+    'updated_at',
+    'deleted_at',
+    'funding_id',
+    'funding',
+  ]);
+
+  private readonly DETAIL_LABELS: Record<string, string> = {
+    // ทั่วไป / ทุน
+    source_funds: 'ประเภทแหล่งทุน',
+    name_funding: 'ชื่อแหล่งทุน',
+    funding_name: 'ชื่อแหล่งทุน',
+    funding_code: 'รหัสแหล่งทุน',
+    budget_amount: 'งบประมาณ (บาท)',
+    year_received_budget: 'ปีที่ได้รับทุน (พ.ศ.)',
+    status: 'สถานะ',
+    responsibilities: 'ความรับผิดชอบ',
+    start_date: 'วันที่เริ่ม',
+    end_date: 'วันที่สิ้นสุด',
+    research_area: 'พื้นที่วิจัย',
+    usable_area: 'พื้นที่ใช้ประโยชน์',
+    abstract: 'บทคัดย่อ',
+    abstract_en: 'บทคัดย่อ (อังกฤษ)',
+    // นวัตกรรม
+    application_number: 'เลขที่คำขอ',
+    patent_number: 'เลขที่สิทธิบัตร',
+    examination_url: 'ลิงก์ตรวจสอบ',
+    principle: 'หลักการและที่มา',
+    volume_no: 'เล่มที่ / จำนวน',
+    // บทความ / วารสาร
+    article_type: 'ประเภทบทความ',
+    con_type: 'ระดับการประชุม',
+    db_type: 'ฐานข้อมูล',
+    journal_name: 'ชื่อวารสาร',
+    conference_name: 'ชื่องานประชุม',
+    publisher: 'ผู้จัดพิมพ์',
+    volume: 'ปีที่ (Volume)',
+    issue: 'ฉบับที่ (Issue)',
+    pages: 'หน้า',
+    page: 'หน้า',
+    doi: 'DOI',
+    issn: 'ISSN',
+    isbn: 'ISBN',
+    url: 'ลิงก์',
+    quartile: 'Quartile',
+    impact_factor: 'Impact Factor',
+    tci_group: 'กลุ่ม TCI',
+    location: 'สถานที่',
+    country: 'ประเทศ',
+  };
+
+  /** แปลง object รายละเอียด (project_detail / article_detail / innovation_detail) เป็นคอลัมน์ */
+  private flattenDetail(d: any): Record<string, any> {
+    const out: Record<string, any> = {};
+    if (!d || typeof d !== 'object') return out;
+
+    for (const [key, raw] of Object.entries(d)) {
+      if (this.DETAIL_SKIP.has(key)) continue;
+
+      let value: any = raw;
+      if (Array.isArray(raw)) {
+        if (raw.some((x) => x && typeof x === 'object')) continue; // array ของ object ข้าม
+        value = raw.join(', ');
+      } else if (raw && typeof raw === 'object') {
+        continue; // object ซ้อน ข้าม
+      }
+
+      const label = this.DETAIL_LABELS[key] ?? key;
+      if (label in out) continue; // กันชื่อคอลัมน์ซ้ำ (เช่น name_funding / funding_name)
+
+      if (key === 'budget_amount' || key === 'year_received_budget') {
+        out[label] = this.toNumber(value);
+      } else if (/_date$/.test(key)) {
+        out[label] = this.thaiDate(value);
+      } else {
+        out[label] = this.cell(value);
+      }
+    }
+    return out;
+  }
+
+  private detailOf(r: any): any {
+    return r.project_detail ?? r.article_detail ?? r.innovation_detail ?? {};
+  }
+
+  private typeLabelOf(r: any): string {
+    const type = r.type ?? r.research_type;
+    return type ? this.getTypeLabel(type, r.article_type) : '-';
+  }
+
+  private subTypeLabelOf(r: any): string {
+    if ((r.type ?? r.research_type) !== 'ARTICLE') return '-';
+    const d = this.detailOf(r);
+    return (
+      [r.article_type, d.con_type ?? r.con_type, d.db_type ?? r.db_type]
+        .filter((x) => x && x !== '-')
+        .join(' / ') || '-'
+    );
+  }
+
+  private sortMembers(list: any): any[] {
+    if (!Array.isArray(list)) return [];
+    return [...list].sort((a, b) => Number(a?.no ?? 0) - Number(b?.no ?? 0));
+  }
+
+  private memberName(m: any): string {
+    return (
+      m?.name ||
+      m?.full_name ||
+      [m?.prefix_th, m?.first_name, m?.last_name].filter(Boolean).join(' ') ||
+      '-'
+    );
+  }
+
+  /** "ผศ. ก (หัวหน้าโครงการ); นาย ข (ผู้ร่วมวิจัย)" */
+  private memberList(list: any[], withOrg = false): string {
+    if (!list.length) return '-';
+    return list
+      .map((m) => {
+        const extra = [m?.role, withOrg ? m?.organization : null]
+          .filter((x) => x && x !== '-')
+          .join(', ');
+        return extra ? `${this.memberName(m)} (${extra})` : this.memberName(m);
+      })
+      .join('; ');
+  }
+
+  /** ดึงสาขา OECD 3 ระดับจาก oecd[].oecd_full[].parent.parent */
+  private oecdInfo(r: any): { main: string; sub: string; child: string } {
+    const mains: string[] = [];
+    const subs: string[] = [];
+    const childs: string[] = [];
+    const label = (n: any) => (n ? `${n.code ?? ''} ${n.name_th ?? ''}`.trim() : '');
+
+    for (const o of r.oecd ?? []) {
+      const fulls: any[] = o?.oecd_full?.length ? o.oecd_full : [null];
+      for (const f of fulls) {
+        const sub = f?.parent ?? o;
+        const main = f?.parent?.parent;
+        mains.push(main ? label(main) : o?.main_oecd_name);
+        subs.push(label(sub));
+        if (f) childs.push(label(f));
+      }
+    }
+
+    const join = (arr: string[]) =>
+      [...new Set(arr.filter(Boolean))].join('; ') || '-';
+    return { main: join(mains), sub: join(subs), child: join(childs) };
+  }
+
+  private keywordsOf(r: any): string {
+    const k = r.keywords ?? this.detailOf(r).keywords;
+    if (Array.isArray(k)) {
+      return (
+        k
+          .map((x) => (typeof x === 'string' ? x : x?.keyword))
+          .filter(Boolean)
+          .join(', ') || '-'
+      );
+    }
+    return k ? String(k) : '-';
+  }
+
+  private cell(v: any): string | number {
+    if (v === null || v === undefined) return '-';
+    if (typeof v === 'number') return v;
+    const s = String(v).trim();
+    if (!s) return '-';
+    return s.length > this.EXCEL_MAX_CELL ? s.slice(0, this.EXCEL_MAX_CELL) + '…' : s;
+  }
+
+  private toNumber(v: any): number | string {
+    if (v === null || v === undefined || v === '' || v === '-') return '-';
+    const n = Number(v);
+    return isNaN(n) ? String(v) : n;
+  }
+
+  /** วันที่แบบไทย dd/mm/พ.ศ. (และเวลา ถ้าต้องการ) */
+  private thaiDate(v: any, withTime = false): string {
+    if (!v || v === '-') return '-';
+    const d = v instanceof Date ? v : new Date(v);
+    if (isNaN(d.getTime())) return String(v);
+    const pad = (n: number) => String(n).padStart(2, '0');
+    const date = `${pad(d.getDate())}/${pad(d.getMonth() + 1)}/${d.getFullYear() + 543}`;
+    return withTime ? `${date} ${pad(d.getHours())}:${pad(d.getMinutes())}` : date;
+  }
+
+  private fileDateStamp(): string {
+    const d = new Date();
+    const pad = (n: number) => String(n).padStart(2, '0');
+    return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+  }
+
+  /** สร้างชีตจาก rows พร้อมตั้งความกว้างคอลัมน์ + ใส่ตัวกรอง (AutoFilter) ที่หัวตาราง */
+  private makeSheet(rows: Record<string, any>[], wideCols: string[] = []): XLSX.WorkSheet {
+    const headers: string[] = [];
+    rows.forEach((row) =>
+      Object.keys(row).forEach((k) => {
+        if (!headers.includes(k)) headers.push(k);
+      })
+    );
+
+    const ws = XLSX.utils.json_to_sheet(rows, { header: headers });
+
+    ws['!cols'] = headers.map((h) => {
+      if (wideCols.includes(h)) return { wch: 80 };
+      let longest = h.length;
+      for (const row of rows) {
+        const len = String(row[h] ?? '').length;
+        if (len > longest) longest = len;
+      }
+      return { wch: Math.min(Math.max(longest + 2, 8), 60) };
     });
 
-    const blob = new Blob([excelBuffer], { type: 'application/octet-stream' });
-    saveAs(blob, 'research.xlsx');
+    if (ws['!ref']) ws['!autofilter'] = { ref: ws['!ref'] };
+    return ws;
   }
 
   // ============================================================

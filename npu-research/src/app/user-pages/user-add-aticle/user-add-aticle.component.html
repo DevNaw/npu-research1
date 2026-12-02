@@ -44,10 +44,12 @@
           ชื่อบทความ/วารสาร <span class="text-red-500">*</span>
         </label>
         <input type="text" name="title_th" required #title="ngModel" [(ngModel)]="articleData.title_th"
-          [class.border-red-400]="title.invalid && title.touched"
+          (ngModelChange)="onTitleChange()" (blur)="checkDuplicateTitle()"
+          [class.border-red-400]="(title.invalid && title.touched) || dupField.th"
           class="w-full border border-gray-200 rounded-xl px-4 py-2.5 text-sm font-light focus:outline-none focus:ring-2 focus:ring-[#f2cb05]/30 focus:border-[#f2cb05] transition-all"
           placeholder="ระบุบทความ/วารสาร" />
         <p *ngIf="title.invalid && title.touched" class="text-red-500 text-xs mt-1">กรุณากรอกชื่อบทความ</p>
+        <p *ngIf="dupField.th" class="text-red-500 text-xs mt-1">ชื่อนี้ซ้ำกับบทความ/วารสารที่มีอยู่แล้ว</p>
       </div>
 
       <div *ngIf="type === 'en'">
@@ -55,10 +57,77 @@
           ชื่อบทความ/วารสาร (English) <span class="text-red-500">*</span>
         </label>
         <input type="text" name="title_en" required #title_en="ngModel" [(ngModel)]="articleData.title_en"
-          [class.border-red-400]="title_en.invalid && title_en.touched"
+          (ngModelChange)="onTitleChange()" (blur)="checkDuplicateTitle()"
+          [class.border-red-400]="(title_en.invalid && title_en.touched) || dupField.en"
           class="w-full border border-gray-200 rounded-xl px-4 py-2.5 text-sm font-light focus:outline-none focus:ring-2 focus:ring-[#f2cb05]/30 focus:border-[#f2cb05] transition-all"
           placeholder="ระบุบทความ/วารสาร ภาษาอังกฤษ" />
         <p *ngIf="title_en.invalid && title_en.touched" class="text-red-500 text-xs mt-1">กรุณากรอกชื่อบทความภาษาอังกฤษ</p>
+        <p *ngIf="dupField.en" class="text-red-500 text-xs mt-1">ชื่อนี้ซ้ำกับบทความ/วารสารที่มีอยู่แล้ว</p>
+      </div>
+
+      <!-- ===== ผลตรวจชื่อซ้ำ ===== -->
+      <div *ngIf="dupChecking" class="flex items-center gap-2 text-xs text-gray-400 -mt-2">
+        <i class="bi bi-arrow-clockwise animate-spin inline-block"></i>
+        กำลังตรวจสอบชื่อซ้ำ...
+      </div>
+
+      <!-- ซ้ำกับบทความ/วารสาร (ประเภทเดียวกัน) → บันทึกไม่ได้ -->
+      <div *ngIf="!dupChecking && dupSameType.length > 0"
+        class="rounded-xl border border-red-200 bg-red-50 px-4 py-3 space-y-3">
+        <p class="flex items-start gap-2 text-sm font-semibold text-red-600">
+          <i class="bi bi-exclamation-octagon-fill mt-0.5"></i>
+          <span>
+            มีบทความ/วารสารชื่อนี้อยู่แล้ว {{ dupSameType.length }} รายการ
+            ไม่สามารถบันทึกซ้ำได้ กรุณาเปลี่ยนชื่อบทความ
+          </span>
+        </p>
+        <ul class="space-y-2">
+          <li *ngFor="let r of dupSameType" class="bg-white rounded-lg border border-red-100 px-3 py-2 text-sm">
+            <div class="flex flex-wrap items-center gap-2">
+              <span class="px-2 py-0.5 rounded-md bg-gray-100 text-xs text-gray-600">{{ r.research_code || "-" }}</span>
+              <button type="button" (click)="openDuplicate(r)"
+                class="text-[#185FA5] hover:underline text-left font-medium cursor-pointer">
+                {{ dupTitle(r) }}
+                <i class="bi bi-box-arrow-up-right text-xs ml-0.5"></i>
+              </button>
+            </div>
+            <p class="text-xs text-gray-500 mt-1">
+              {{ r.own?.name || "-" }}
+              <span *ngIf="r.own?.role"> · {{ r.own?.role }}</span>
+              <span *ngIf="r.year"> · ปี {{ r.year }}</span>
+            </p>
+          </li>
+        </ul>
+      </div>
+
+      <!-- ซ้ำกับผลงานประเภทอื่น → แจ้งเตือนเฉยๆ บันทึกได้ -->
+      <div *ngIf="!dupChecking && dupOtherType.length > 0"
+        class="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 space-y-3">
+        <p class="flex items-start gap-2 text-sm font-semibold text-amber-700">
+          <i class="bi bi-info-circle-fill mt-0.5"></i>
+          <span>
+            พบชื่อเดียวกันในผลงานประเภทอื่น {{ dupOtherType.length }} รายการ
+            (ยังบันทึกได้ โปรดตรวจสอบว่าไม่ใช่ผลงานเดียวกัน)
+          </span>
+        </p>
+        <ul class="space-y-2">
+          <li *ngFor="let r of dupOtherType" class="bg-white rounded-lg border border-amber-100 px-3 py-2 text-sm">
+            <div class="flex flex-wrap items-center gap-2">
+              <span class="px-2 py-0.5 rounded-md bg-[#F2E7AC]/60 text-xs text-[#394250] font-medium">{{ typeLabel(r.research_type) }}</span>
+              <span class="px-2 py-0.5 rounded-md bg-gray-100 text-xs text-gray-600">{{ r.research_code || "-" }}</span>
+              <button type="button" (click)="openDuplicate(r)"
+                class="text-[#185FA5] hover:underline text-left font-medium cursor-pointer">
+                {{ dupTitle(r) }}
+                <i class="bi bi-box-arrow-up-right text-xs ml-0.5"></i>
+              </button>
+            </div>
+            <p class="text-xs text-gray-500 mt-1">
+              {{ r.own?.name || "-" }}
+              <span *ngIf="r.own?.role"> · {{ r.own?.role }}</span>
+              <span *ngIf="r.year"> · ปี {{ r.year }}</span>
+            </p>
+          </li>
+        </ul>
       </div>
 
       <!-- ===== Section: บทคัดย่อ ===== -->
@@ -597,8 +666,8 @@
 
       <!-- ===== Submit ===== -->
       <div class="flex justify-center pt-4 border-t border-gray-100">
-        <button (click)="submitArticle()" type="button"
-          class="inline-flex items-center gap-3 px-10 py-3.5 bg-linear-to-r from-[#f2cb05] to-[#e0b800] hover:from-[#e0b800] hover:to-[#f2cb05] text-[#394250] font-semibold text-base rounded-2xl shadow-lg shadow-yellow-200 hover:shadow-xl hover:-translate-y-0.5 transition-all cursor-pointer focus:outline-none focus:ring-2 focus:ring-[#f2cb05]/50">
+        <button (click)="submitArticle()" type="button" [disabled]="submitting"
+          class="disabled:opacity-60 disabled:cursor-not-allowed inline-flex items-center gap-3 px-10 py-3.5 bg-linear-to-r from-[#f2cb05] to-[#e0b800] hover:from-[#e0b800] hover:to-[#f2cb05] text-[#394250] font-semibold text-base rounded-2xl shadow-lg shadow-yellow-200 hover:shadow-xl hover:-translate-y-0.5 transition-all cursor-pointer focus:outline-none focus:ring-2 focus:ring-[#f2cb05]/50">
           <i class="bi text-lg" [ngClass]="isEdit ? 'bi-pencil-square' : 'bi-floppy2'"></i>
           <span>{{ isEdit ? "อัปเดตข้อมูล" : "บันทึกข้อมูล" }}</span>
         </button>
