@@ -254,15 +254,32 @@
           </div>
         </div>
 
-        <div class="relative w-full sm:w-auto">
-          <i class="bi bi-search absolute left-3 top-1/2 -translate-y-1/2 text-gray-400 text-sm"></i>
-          <input
-            type="text"
-            [(ngModel)]="searchText"
-            (input)="onSearch()"
-            class="w-full sm:w-56 pl-9 pr-3 py-2 text-sm border border-gray-300 rounded-lg font-light focus:outline-none focus:ring-2 focus:ring-[#F2CB05]/30 focus:border-[#F2CB05] transition-all bg-white"
-            placeholder="ค้นหา..."
-          />
+        <div class="flex flex-col sm:flex-row sm:items-center gap-3 w-full sm:w-auto">
+          <!-- Export Excel -->
+          <button
+            type="button"
+            (click)="exportExcel()"
+            [disabled]="filteredData.length === 0 || exporting"
+            class="inline-flex items-center justify-center gap-2 h-10 px-5 rounded-lg bg-[#36966A] hover:bg-[#2d7f59] text-white text-sm font-semibold shadow-sm transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+          >
+            <i
+              class="bi text-base"
+              [ngClass]="exporting ? 'bi-arrow-clockwise animate-spin' : 'bi-file-earmark-excel'"
+            ></i>
+            <span>{{ exporting ? 'กำลังส่งออก...' : 'Export Excel' }}</span>
+          </button>
+
+          <!-- Search -->
+          <div class="relative w-full sm:w-auto">
+            <i class="bi bi-search absolute left-3 top-1/2 -translate-y-1/2 text-gray-400 text-sm"></i>
+            <input
+              type="text"
+              [(ngModel)]="searchText"
+              (input)="onSearch()"
+              class="w-full sm:w-56 h-10 pl-9 pr-3 text-sm border border-gray-300 rounded-lg font-light focus:outline-none focus:ring-2 focus:ring-[#F2CB05]/30 focus:border-[#F2CB05] transition-all bg-white"
+              placeholder="ค้นหา..."
+            />
+          </div>
         </div>
       </div>
 

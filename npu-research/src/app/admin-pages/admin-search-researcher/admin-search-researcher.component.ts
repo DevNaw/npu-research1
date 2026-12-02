@@ -8,6 +8,7 @@ import { Expertise, Organization } from '../../models/get-researcher.model';
 import { MainComponent } from '../../shared/layouts/main/main.component';
 import { Color, LegendPosition, ScaleType } from '@swimlane/ngx-charts';
 import Swal from 'sweetalert2';
+import * as XLSX from 'xlsx';
 
 @Component({
   selector: 'app-admin-search-researcher',
@@ -31,6 +32,7 @@ export class AdminSearchResearcherComponent {
   currentPage = 1;
 
   loading = false;
+  exporting = false;
   error: string | null = null;
 
   /** ===== DONUT CHART ===== */
@@ -171,6 +173,74 @@ export class AdminSearchResearcherComponent {
         this.loading = false;
       },
     });
+  }
+
+  /** ===== EXPORT EXCEL ===== */
+  exportExcel(): void {
+    if (this.filteredData.length === 0 || this.exporting) return;
+
+    this.exporting = true;
+
+    try {
+      // Sheet 1: รายชื่อนักวิจัย (ทุกแถวตามผลค้นหา/ตัวกรองปัจจุบัน ไม่ใช่แค่หน้าที่แสดง)
+      const rows = this.filteredData.map((r, i) => ({
+        'ลำดับ': i + 1,
+        'ชื่อ - นามสกุล': r.name ?? '-',
+        'สาขาที่เชี่ยวชาญ': r.expertises || '-',
+        'หน่วยงาน': r.organization || '-',
+        'ตำแหน่ง': r.position || '-',
+      }));
+
+      const wsResearchers = XLSX.utils.json_to_sheet(rows);
+      wsResearchers['!cols'] = [
+        { wch: 8 },
+        { wch: 35 },
+        { wch: 40 },
+        { wch: 45 },
+        { wch: 25 },
+      ];
+
+      // Sheet 2: สรุปตามหน่วยงาน
+      const total = this.single.reduce((sum, d) => sum + d.value, 0);
+      const summaryRows = this.single.map((d, i) => ({
+        'ลำดับ': i + 1,
+        'หน่วยงาน': d.name,
+        'จำนวน (คน)': d.value,
+        'ร้อยละ': total > 0 ? +((d.value / total) * 100).toFixed(2) : 0,
+      }));
+      summaryRows.push({
+        'ลำดับ': '' as any,
+        'หน่วยงาน': 'รวมทั้งหมด',
+        'จำนวน (คน)': total,
+        'ร้อยละ': total > 0 ? 100 : 0,
+      });
+
+      const wsSummary = XLSX.utils.json_to_sheet(summaryRows);
+      wsSummary['!cols'] = [{ wch: 8 }, { wch: 45 }, { wch: 14 }, { wch: 10 }];
+
+      const wb = XLSX.utils.book_new();
+      XLSX.utils.book_append_sheet(wb, wsResearchers, 'รายชื่อนักวิจัย');
+      XLSX.utils.book_append_sheet(wb, wsSummary, 'สรุปตามหน่วยงาน');
+
+      XLSX.writeFile(wb, `รายชื่อนักวิจัย_${this.getDateStamp()}.xlsx`);
+    } catch (err) {
+      console.error('ส่งออก Excel ล้มเหลว', err);
+      Swal.fire({
+        icon: 'error',
+        title: 'ส่งออกไม่สำเร็จ',
+        text: 'เกิดข้อผิดพลาดระหว่างสร้างไฟล์ Excel',
+        confirmButtonColor: '#f2cb05',
+        confirmButtonText: 'ปิด',
+      });
+    } finally {
+      this.exporting = false;
+    }
+  }
+
+  private getDateStamp(): string {
+    const d = new Date();
+    const pad = (n: number) => n.toString().padStart(2, '0');
+    return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
   }
 
   toggleDropdown(name: string, event: MouseEvent) {
@@ -349,7 +419,7 @@ export class AdminSearchResearcherComponent {
             border-radius: 99px;
             background: ${color};
           "></div>
-  
+
           <div style="display: flex; align-items: baseline; gap: 6px;">
             <span style="
               font-size: 2.4rem;
@@ -363,7 +433,7 @@ export class AdminSearchResearcherComponent {
               color: #555;
             ">ผลงาน</span>
           </div>
-  
+
           <div style="
             background: #f5f5f5;
             border-radius: 20px;
