@@ -685,6 +685,16 @@ export class AdminSearchPaperComponent {
           XLSX.utils.book_append_sheet(wb, this.makeSheet(memberRows), 'ผู้ร่วมงาน');
         }
 
+        // 4.1) สรุปนักวิจัย (1 แถว = 1 คน, นับจำนวนผลงาน)
+        const researcherRows = this.buildResearcherSummaryRows(items);
+        if (researcherRows.length) {
+          XLSX.utils.book_append_sheet(
+            wb,
+            this.makeSheet(researcherRows),
+            'สรุปนักวิจัย'
+          );
+        }
+
         // 5) สรุปตามสาขา OECD (จากกราฟ)
         if (this.single.length) {
           const oecdRows = this.single.map((s, i) => ({
@@ -803,6 +813,68 @@ export class AdminSearchPaperComponent {
     return rows.map((row, i) => ({ ลำดับ: i + 1, ...row }));
   }
 
+  // ── Export: สรุปนักวิจัย (นักวิจัย / จำนวนผลงาน) ─────────────
+  /**
+   * นับจำนวนผลงานของนักวิจัยแต่ละคน
+   * - รวมเจ้าของผลงาน + ผู้ร่วมงานภายใน + ผู้ร่วมงานภายนอก
+   * - ใน 1 ผลงาน ถ้าชื่อซ้ำกัน (เช่น เจ้าของอยู่ใน internal_members ด้วย) นับเพียง 1 ครั้ง
+   * - เรียงจากจำนวนผลงานมาก → น้อย แล้วตามชื่อ
+   */
+  private buildResearcherSummaryRows(items: any[]): Record<string, any>[] {
+    type Entry = {
+      name: string;
+      count: number;
+      project: number;
+      article: number;
+      innovation: number;
+    };
+    const counter = new Map<string, Entry>();
+
+    const normalize = (name: any): string =>
+      String(name ?? '')
+        .replace(/\s+/g, ' ')
+        .trim();
+
+    for (const r of items) {
+      const namesInItem = new Set<string>();
+
+      const add = (raw: any) => {
+        const name = normalize(raw);
+        if (!name || name === '-') return;
+        namesInItem.add(name);
+      };
+
+      add(r.own?.name);
+      this.sortMembers(r.internal_members).forEach((m) => add(this.memberName(m)));
+      this.sortMembers(r.external_members).forEach((m) => add(this.memberName(m)));
+
+      const type = r.type ?? r.research_type;
+
+      namesInItem.forEach((name) => {
+        const key = name.toLowerCase();
+        let entry = counter.get(key);
+        if (!entry) {
+          entry = { name, count: 0, project: 0, article: 0, innovation: 0 };
+          counter.set(key, entry);
+        }
+        entry.count++;
+        if (type === 'PROJECT') entry.project++;
+        else if (type === 'ARTICLE') entry.article++;
+        else if (type === 'INNOVATION') entry.innovation++;
+      });
+    }
+
+    return [...counter.values()]
+      .sort((a, b) => b.count - a.count || a.name.localeCompare(b.name, 'th'))
+      .map((e) => ({
+        นักวิจัย: e.name,
+        โครงการวิจัย: e.project,
+        'ผลงานตีพิมพ์ (บทความ/วารสาร)': e.article,
+        นวัตกรรม: e.innovation,
+        'จำนวนผลงานรวม': e.count,
+      }));
+  }
+
   // ── Export: ชีตสรุป ─────────────────────────────────────────
   private buildSummarySheet(items: any[]): XLSX.WorkSheet {
     const total = items.length;
@@ -871,10 +943,13 @@ export class AdminSearchPaperComponent {
       ['รายการทั้งหมด', 'ข้อมูลหลักของทุกผลงาน (1 แถว = 1 ผลงาน)'],
       ['โครงการวิจัย / บทความ-วารสาร / นวัตกรรม', 'รายละเอียดเฉพาะของแต่ละประเภท'],
       ['ผู้ร่วมงาน', 'รายชื่อเจ้าของผลงานและผู้ร่วมงาน (1 แถว = 1 คน)'],
+      ['สรุปนักวิจัย', 'จำนวนผลงานของนักวิจัยแต่ละคน แยกตามประเภท (1 แถว = 1 คน)'],
       ['สรุปตาม OECD', 'จำนวนผลงานตามสาขา OECD จากกราฟ'],
     ];
 
-    const ws = XLSX.utils.aoa_to_sheet(aoa);
+    const ws = XLSX.utils.aoa_to_sheet(
+      aoa.map((row) => row.map((v) => this.sanitizeXml(v)))
+    );
     ws['!cols'] = [{ wch: 40 }, { wch: 50 }, { wch: 10 }];
     ws['!merges'] = [{ s: { r: 0, c: 0 }, e: { r: 0, c: 2 } }];
     return ws;
@@ -1057,6 +1132,22 @@ export class AdminSearchPaperComponent {
     return s.length > this.EXCEL_MAX_CELL ? s.slice(0, this.EXCEL_MAX_CELL) + '…' : s;
   }
 
+  /**
+   * ลบอักขระที่ XML 1.0 ไม่อนุญาต (สาเหตุที่ Excel แจ้งว่าไฟล์เสียและต้องซ่อมแซม)
+   * - control characters เช่น \x00-\x08, \x0B (vertical tab), \x0C (form feed), \x0E-\x1F, \x7F
+   *   มักติดมาจากการคัดลอกข้อความจาก Word / PDF
+   * - ￾, ￿
+   * - surrogate ที่ไม่มีคู่ (เกิดได้จากการตัดข้อความยาวตรงกลางอีโมจิ/อักขระพิเศษ)
+   * เก็บ tab (\x09), newline (\x0A), carriage return (\x0D) ไว้ตามเดิม
+   */
+  private sanitizeXml(v: any): any {
+    if (typeof v !== 'string') return v;
+    return v
+      .replace(/[\x00-\x08\x0B\x0C\x0E-\x1F\x7F￾￿]/g, '')
+      .replace(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])/g, '')
+      .replace(/(^|[^\uD800-\uDBFF])[\uDC00-\uDFFF]/g, '$1');
+  }
+
   private toNumber(v: any): number | string {
     if (v === null || v === undefined || v === '' || v === '-') return '-';
     const n = Number(v);
@@ -1087,6 +1178,13 @@ export class AdminSearchPaperComponent {
         if (!headers.includes(k)) headers.push(k);
       })
     );
+
+    // ทำความสะอาดทุกค่าที่เป็นข้อความ ก่อนเขียนลง XML ของ Excel
+    rows = rows.map((row) => {
+      const clean: Record<string, any> = {};
+      for (const [k, v] of Object.entries(row)) clean[k] = this.sanitizeXml(v);
+      return clean;
+    });
 
     const ws = XLSX.utils.json_to_sheet(rows, { header: headers });
 
