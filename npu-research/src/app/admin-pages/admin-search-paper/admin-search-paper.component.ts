@@ -18,6 +18,17 @@ import { Color, LegendPosition, ScaleType } from '@swimlane/ngx-charts';
 import { BUDDHIST_DATE_FORMATS, BuddhistDateAdapter } from '../../services/buddhist-date-adapter';
 import { DateAdapter, MAT_DATE_FORMATS, MAT_DATE_LOCALE } from '@angular/material/core';
 
+/** สถิตินักวิจัย 1 คน (ใช้ใน export ชีต สรุปนักวิจัย / สรุปตามคณะ) */
+interface ResearcherStat {
+  name: string;
+  org: string;
+  external: boolean;
+  count: number;
+  project: number;
+  article: number;
+  innovation: number;
+}
+
 @Component({
   selector: 'app-admin-search-paper',
   standalone: false,
@@ -495,6 +506,7 @@ export class AdminSearchPaperComponent {
           item.funding?.source_funds,
           item.oecd?.[0]?.name_th,
           item.own?.name,
+          item.own?.organization,
         ];
         return fields.some((field) => field?.toLowerCase().includes(keyword));
       });
@@ -685,13 +697,18 @@ export class AdminSearchPaperComponent {
           XLSX.utils.book_append_sheet(wb, this.makeSheet(memberRows), 'ผู้ร่วมงาน');
         }
 
-        // 4.1) สรุปนักวิจัย (1 แถว = 1 คน, นับจำนวนผลงาน)
-        const researcherRows = this.buildResearcherSummaryRows(items);
-        if (researcherRows.length) {
+        // 4.1) สรุปนักวิจัย (1 แถว = 1 คน) + 4.2) สรุปตามคณะ (1 แถว = 1 คณะ)
+        const researcherStats = this.collectResearcherStats(items);
+        if (researcherStats.length) {
           XLSX.utils.book_append_sheet(
             wb,
-            this.makeSheet(researcherRows),
+            this.makeSheet(this.buildResearcherSummaryRows(researcherStats)),
             'สรุปนักวิจัย'
+          );
+          XLSX.utils.book_append_sheet(
+            wb,
+            this.makeSheet(this.buildFacultySummaryRows(researcherStats)),
+            'สรุปตามคณะ'
           );
         }
 
@@ -748,6 +765,7 @@ export class AdminSearchPaperComponent {
         d.year_received_budget ?? r.year_received_budget
       ),
       'เจ้าของผลงาน': this.cell(r.own?.name),
+      'หน่วยงานเจ้าของผลงาน': this.cell(this.memberOrg(r.own)),
       'บทบาทเจ้าของผลงาน': this.cell(r.own?.role),
       'ผู้ร่วมงานภายใน': this.memberList(internal),
       'ผู้ร่วมงานภายนอก': this.memberList(external, true),
@@ -794,7 +812,7 @@ export class AdminSearchPaperComponent {
           'ชื่อ - นามสกุล': this.memberName(m),
           'กลุ่ม': 'ภายใน',
           'บทบาท': this.cell(m.role),
-          'หน่วยงาน': this.cell(m.organization ?? m.organization_name ?? m.faculty),
+          'หน่วยงาน': this.cell(this.memberOrg(m)),
         })
       );
 
@@ -813,65 +831,173 @@ export class AdminSearchPaperComponent {
     return rows.map((row, i) => ({ ลำดับ: i + 1, ...row }));
   }
 
-  // ── Export: สรุปนักวิจัย (นักวิจัย / จำนวนผลงาน) ─────────────
-  /**
-   * นับจำนวนผลงานของนักวิจัยแต่ละคน
-   * - รวมเจ้าของผลงาน + ผู้ร่วมงานภายใน + ผู้ร่วมงานภายนอก
-   * - ใน 1 ผลงาน ถ้าชื่อซ้ำกัน (เช่น เจ้าของอยู่ใน internal_members ด้วย) นับเพียง 1 ครั้ง
-   * - เรียงจากจำนวนผลงานมาก → น้อย แล้วตามชื่อ
-   */
-  private buildResearcherSummaryRows(items: any[]): Record<string, any>[] {
-    type Entry = {
-      name: string;
-      count: number;
-      project: number;
-      article: number;
-      innovation: number;
-    };
-    const counter = new Map<string, Entry>();
+  // ── Export: สรุปนักวิจัย / สรุปตามคณะ ───────────────────────
+  private readonly EXTERNAL_ORG_LABEL = 'บุคคลภายนอก';
+  private readonly UNKNOWN_ORG_LABEL = 'ไม่ระบุหน่วยงาน';
 
-    const normalize = (name: any): string =>
-      String(name ?? '')
+  private memberOrg(m: any): string {
+    return m?.organization ?? m?.organization_name ?? m?.faculty ?? '';
+  }
+
+  /**
+   * รวบรวมสถิตินักวิจัยแต่ละคน
+   * - รวมเจ้าของผลงาน + ผู้ร่วมงานภายใน + ผู้ร่วมงานภายนอก
+   * - ระบุตัวคนด้วย user_id (ถ้ามี) จึงไม่นับแยกเมื่อคำนำหน้าชื่อไม่ตรงกัน เช่น "ผศ." กับ "ผศ.ดร."
+   *   ถ้าไม่มี user_id (เช่น บุคคลภายนอก) จะใช้ชื่อแทน
+   * - ใน 1 ผลงาน คนเดียวกัน (เช่น เจ้าของอยู่ใน internal_members ด้วย) นับเพียง 1 ครั้ง
+   * - หน่วยงาน: ใช้ organization ของ own / internal_members (ค่าแรกที่ไม่ว่าง)
+   */
+  private collectResearcherStats(items: any[]): ResearcherStat[] {
+    const counter = new Map<string, ResearcherStat>();
+
+    const normalize = (v: any): string => {
+      const s = String(v ?? '')
         .replace(/\s+/g, ' ')
         .trim();
+      return s === '-' ? '' : s;
+    };
+    const hasId = (id: any) => id !== null && id !== undefined && id !== '';
+
+    // pre-pass: ชื่อ → user_id เพื่อให้รายการที่ไม่มี user_id แต่ชื่อตรงกัน รวมเป็นคนเดียวกัน
+    const nameToUid = new Map<string, string>();
+    for (const r of items) {
+      for (const m of [r.own, ...this.sortMembers(r.internal_members)]) {
+        const name = normalize(m && this.memberName(m)).toLowerCase();
+        if (name && hasId(m?.user_id) && !nameToUid.has(name)) {
+          nameToUid.set(name, `u:${m.user_id}`);
+        }
+      }
+    }
+
+    const keyOf = (name: string, userId: any): string => {
+      if (hasId(userId)) return `u:${userId}`;
+      const lower = name.toLowerCase();
+      return nameToUid.get(lower) ?? `n:${lower}`;
+    };
 
     for (const r of items) {
-      const namesInItem = new Set<string>();
+      const type = r.type ?? r.research_type;
+      const inItem = new Map<string, { name: string; org: string; external: boolean }>();
 
-      const add = (raw: any) => {
-        const name = normalize(raw);
-        if (!name || name === '-') return;
-        namesInItem.add(name);
+      const add = (m: any, external: boolean) => {
+        if (!m) return;
+        const name = normalize(this.memberName(m));
+        if (!name) return;
+        const key = keyOf(name, external ? null : m.user_id);
+        const org = normalize(this.memberOrg(m));
+        const prev = inItem.get(key);
+        if (!prev) {
+          inItem.set(key, { name, org, external });
+        } else {
+          if (!prev.org && org) prev.org = org;
+          if (!external) prev.external = false;
+        }
       };
 
-      add(r.own?.name);
-      this.sortMembers(r.internal_members).forEach((m) => add(this.memberName(m)));
-      this.sortMembers(r.external_members).forEach((m) => add(this.memberName(m)));
+      add(r.own, false);
+      this.sortMembers(r.internal_members).forEach((m) => add(m, false));
+      this.sortMembers(r.external_members).forEach((m) => add(m, true));
 
-      const type = r.type ?? r.research_type;
-
-      namesInItem.forEach((name) => {
-        const key = name.toLowerCase();
-        let entry = counter.get(key);
-        if (!entry) {
-          entry = { name, count: 0, project: 0, article: 0, innovation: 0 };
-          counter.set(key, entry);
+      inItem.forEach((p, key) => {
+        let e = counter.get(key);
+        if (!e) {
+          e = {
+            name: p.name,
+            org: p.org,
+            external: p.external,
+            count: 0,
+            project: 0,
+            article: 0,
+            innovation: 0,
+          };
+          counter.set(key, e);
+        } else {
+          if (!e.org && p.org) e.org = p.org;
+          if (!p.external) e.external = false;
         }
-        entry.count++;
-        if (type === 'PROJECT') entry.project++;
-        else if (type === 'ARTICLE') entry.article++;
-        else if (type === 'INNOVATION') entry.innovation++;
+        e.count++;
+        if (type === 'PROJECT') e.project++;
+        else if (type === 'ARTICLE') e.article++;
+        else if (type === 'INNOVATION') e.innovation++;
       });
     }
 
-    return [...counter.values()]
+    return [...counter.values()];
+  }
+
+  /** กลุ่มหน่วยงานที่ใช้ในชีต "สรุปตามคณะ" */
+  private facultyGroupOf(e: { org: string; external: boolean }): string {
+    if (e.external) return this.EXTERNAL_ORG_LABEL;
+    return e.org || this.UNKNOWN_ORG_LABEL;
+  }
+
+  /** ชีต "สรุปนักวิจัย": 1 แถว = 1 คน แยกจำนวนผลงานตามประเภท */
+  private buildResearcherSummaryRows(
+    stats: ResearcherStat[]
+  ): Record<string, any>[] {
+    return [...stats]
       .sort((a, b) => b.count - a.count || a.name.localeCompare(b.name, 'th'))
       .map((e) => ({
         นักวิจัย: e.name,
+        'คณะ / หน่วยงาน': e.external
+          ? e.org
+            ? `${this.EXTERNAL_ORG_LABEL} (${e.org})`
+            : this.EXTERNAL_ORG_LABEL
+          : e.org || this.UNKNOWN_ORG_LABEL,
         โครงการวิจัย: e.project,
         'ผลงานตีพิมพ์ (บทความ/วารสาร)': e.article,
         นวัตกรรม: e.innovation,
         'จำนวนผลงานรวม': e.count,
+      }));
+  }
+
+  /**
+   * ชีต "สรุปตามคณะ": 1 แถว = 1 คณะ
+   * นับจำนวน "คน" ที่มีผลงานแต่ละประเภท (คนเดียวมีหลายผลงาน นับ 1 คน)
+   */
+  private buildFacultySummaryRows(
+    stats: ResearcherStat[]
+  ): Record<string, any>[] {
+    type Agg = {
+      faculty: string;
+      people: number;
+      projectPeople: number;
+      articlePeople: number;
+      innovationPeople: number;
+    };
+    const map = new Map<string, Agg>();
+
+    for (const e of stats) {
+      const faculty = this.facultyGroupOf(e);
+      let a = map.get(faculty);
+      if (!a) {
+        a = { faculty, people: 0, projectPeople: 0, articlePeople: 0, innovationPeople: 0 };
+        map.set(faculty, a);
+      }
+      a.people++;
+      if (e.project > 0) a.projectPeople++;
+      if (e.article > 0) a.articlePeople++;
+      if (e.innovation > 0) a.innovationPeople++;
+    }
+
+    // คณะเรียงตามจำนวนนักวิจัยมาก → น้อย, "ไม่ระบุ" และ "บุคคลภายนอก" ไว้ท้าย
+    const rank = (f: string) =>
+      f === this.EXTERNAL_ORG_LABEL ? 2 : f === this.UNKNOWN_ORG_LABEL ? 1 : 0;
+
+    return [...map.values()]
+      .sort(
+        (a, b) =>
+          rank(a.faculty) - rank(b.faculty) ||
+          b.people - a.people ||
+          a.faculty.localeCompare(b.faculty, 'th')
+      )
+      .map((a, i) => ({
+        ลำดับ: i + 1,
+        'คณะ / หน่วยงาน': a.faculty,
+        'นักวิจัยที่มีโครงการวิจัย (คน)': a.projectPeople,
+        'นักวิจัยที่มีผลงานตีพิมพ์ (คน)': a.articlePeople,
+        'นักวิจัยที่มีนวัตกรรม (คน)': a.innovationPeople,
+        'นักวิจัยทั้งหมด (คน)': a.people,
       }));
   }
 
@@ -944,6 +1070,7 @@ export class AdminSearchPaperComponent {
       ['โครงการวิจัย / บทความ-วารสาร / นวัตกรรม', 'รายละเอียดเฉพาะของแต่ละประเภท'],
       ['ผู้ร่วมงาน', 'รายชื่อเจ้าของผลงานและผู้ร่วมงาน (1 แถว = 1 คน)'],
       ['สรุปนักวิจัย', 'จำนวนผลงานของนักวิจัยแต่ละคน แยกตามประเภท (1 แถว = 1 คน)'],
+      ['สรุปตามคณะ', 'จำนวนนักวิจัยของแต่ละคณะ แยกตามประเภทผลงาน (1 แถว = 1 คณะ)'],
       ['สรุปตาม OECD', 'จำนวนผลงานตามสาขา OECD จากกราฟ'],
     ];
 
