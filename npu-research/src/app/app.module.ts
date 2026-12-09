@@ -84,6 +84,7 @@ import { ManageGrantsComponent } from './admin-pages/manage-grants/manage-grants
 import { GrantFundersComponent } from './admin-pages/grant-funders/grant-funders.component';
 import { CvComponent } from './user-pages/cv/cv.component';
 import { CollaboratorRecommendationComponent } from './user-pages/collaborator-recommendation/collaborator-recommendation.component';
+import { ResearcherStatisticsComponent } from './admin-pages/researcher-statistics/researcher-statistics.component';
 
 @NgModule({
   declarations: [
@@ -151,6 +152,7 @@ import { CollaboratorRecommendationComponent } from './user-pages/collaborator-r
     GrantFundersComponent,
     CvComponent,
     CollaboratorRecommendationComponent,
+    ResearcherStatisticsComponent,
   ],
   imports: [
     BrowserAnimationsModule,

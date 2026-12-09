@@ -1,0 +1,535 @@
+<div
+  class="bg-linear-to-br from-slate-50 via-gray-50 to-slate-100 min-h-screen text-[#394250] font-medium"
+>
+  <div class="mx-auto p-5 md:px-10 md:py-10 space-y-6 md:space-y-8">
+    <!-- ===== Header ===== -->
+    <div
+      class="flex flex-col md:flex-row md:items-end justify-between gap-4 pb-6 border-b border-gray-200"
+    >
+      <div class="space-y-1">
+        <div
+          class="inline-flex items-center gap-2 px-3 py-1 bg-[#F2E7AC]/40 rounded-full text-xs md:text-sm text-[#394250]"
+        >
+          <span class="w-2 h-2 rounded-full bg-[#F2CB05] animate-pulse"></span>
+          สถิติ
+        </div>
+        <h1 class="text-xl md:text-2xl lg:text-3xl text-black font-semibold leading-tight">
+          สถิติจำนวนนักวิจัย
+        </h1>
+        <p class="text-sm text-gray-500 font-light">
+          จำนวนนักวิจัยจำแนกตามหน่วยงาน และประเภทผลงาน
+        </p>
+      </div>
+
+      <button
+        (click)="exportExcel()"
+        [disabled]="loading || exporting || !isSearched || !rows.length"
+        class="self-start md:self-auto flex items-center gap-2 px-4 py-2.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-sm font-medium transition-colors cursor-pointer shadow-sm disabled:opacity-50 disabled:cursor-not-allowed"
+      >
+        <i
+          class="bi text-base"
+          [ngClass]="exporting ? 'bi-arrow-clockwise animate-spin' : 'bi-file-earmark-excel'"
+        ></i>
+        {{ exporting ? "กำลังส่งออก..." : "Export Excel" }}
+      </button>
+    </div>
+
+    <!-- ===== Filter Card ===== -->
+    <div class="bg-white p-5 md:p-8 rounded-2xl shadow-sm border border-gray-100 space-y-5">
+      <div class="flex items-center gap-3 pb-4 border-b border-gray-100">
+        <div
+          class="w-11 h-11 rounded-xl bg-linear-to-br from-[#F2CB05] to-[#e0b800] flex items-center justify-center shadow-sm"
+        >
+          <i class="bi bi-funnel-fill text-white text-xl"></i>
+        </div>
+        <div>
+          <h2 class="text-xl md:text-2xl font-semibold text-black">ตัวกรองสถิติ</h2>
+          <p class="text-sm text-gray-500 font-light">
+            ไม่เลือกตัวกรอง = ภาพรวมทั้งมหาวิทยาลัย
+          </p>
+        </div>
+      </div>
+
+      <div class="space-y-4">
+        <!-- ประเภท + ประเภทย่อย -->
+        <div class="flex flex-col md:flex-row gap-3 items-start md:items-center">
+          <label class="text-base text-gray-600 md:w-24 shrink-0">ประเภท</label>
+          <div class="flex flex-col sm:flex-row gap-3 flex-1 w-full">
+            <div class="flex-1 relative font-light text-base">
+              <button
+                type="button"
+                (click)="toggleDropdown('type', $event)"
+                class="w-full h-11 border border-gray-200 rounded-full px-5 flex justify-between items-center bg-gray-50 hover:border-[#F2CB05] transition-colors"
+              >
+                <span class="truncate" [class.text-gray-400]="!selectedType">
+                  {{ selectedType || "ประเภทผลงานทั้งหมด" }}
+                </span>
+                <i
+                  class="bi bi-chevron-down text-gray-400 transition-transform duration-200"
+                  [class.rotate-180]="isOpen('type')"
+                ></i>
+              </button>
+              <div
+                *ngIf="isOpen('type')"
+                class="absolute z-50 w-full bg-white border border-gray-200 rounded-xl mt-1 shadow-lg overflow-hidden"
+                (click)="$event.stopPropagation()"
+              >
+                <ul class="max-h-48 overflow-y-auto py-1">
+                  <li
+                    *ngFor="let t of typeList"
+                    (click)="selectType(t)"
+                    class="px-4 py-2.5 cursor-pointer hover:bg-[#F2E7AC]/30 text-sm transition-colors"
+                    [class.text-[#F2CB05]]="selectedType === t"
+                    [class.font-medium]="selectedType === t"
+                  >
+                    {{ t }}
+                  </li>
+                </ul>
+              </div>
+            </div>
+
+            <div *ngIf="subTypes.length" class="flex-1 relative font-light text-base">
+              <button
+                type="button"
+                (click)="toggleDropdown('subType', $event)"
+                class="w-full h-11 border border-gray-200 rounded-full px-5 flex justify-between items-center bg-gray-50 hover:border-[#F2CB05] transition-colors"
+              >
+                <span class="truncate" [class.text-gray-400]="!selectedSubType">
+                  {{ selectedSubType || "ประเภทย่อย" }}
+                </span>
+                <i
+                  class="bi bi-chevron-down text-gray-400 transition-transform duration-200"
+                  [class.rotate-180]="isOpen('subType')"
+                ></i>
+              </button>
+              <div
+                *ngIf="isOpen('subType')"
+                class="absolute z-40 w-full bg-white border border-gray-200 rounded-xl mt-1 shadow-lg overflow-hidden"
+                (click)="$event.stopPropagation()"
+              >
+                <ul class="max-h-48 overflow-y-auto py-1">
+                  <li
+                    *ngFor="let st of subTypes"
+                    (click)="selectSubType(st)"
+                    class="px-4 py-2.5 cursor-pointer hover:bg-[#F2E7AC]/30 text-sm transition-colors"
+                    [class.text-[#F2CB05]]="selectedSubType === st"
+                    [class.font-medium]="selectedSubType === st"
+                  >
+                    {{ st }}
+                  </li>
+                </ul>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- หน่วยงาน -->
+        <div class="flex flex-col md:flex-row gap-3 items-start md:items-center">
+          <label class="text-base text-gray-600 md:w-24 shrink-0">หน่วยงาน</label>
+          <div class="flex-1 relative font-light text-base w-full">
+            <button
+              type="button"
+              (click)="toggleDropdown('agency', $event)"
+              class="w-full h-11 border border-gray-200 rounded-full px-5 flex justify-between items-center bg-gray-50 hover:border-[#F2CB05] transition-colors"
+            >
+              <span class="truncate" [class.text-gray-400]="!selectedAgency">
+                {{ selectedAgency?.faculty || "หน่วยงานทั้งหมด" }}
+              </span>
+              <i
+                class="bi bi-chevron-down text-gray-400 transition-transform duration-200"
+                [class.rotate-180]="isOpen('agency')"
+              ></i>
+            </button>
+            <div
+              *ngIf="isOpen('agency')"
+              class="absolute z-50 w-full bg-white border border-gray-200 rounded-xl mt-1 shadow-lg overflow-hidden"
+              (click)="$event.stopPropagation()"
+            >
+              <div class="p-2 border-b border-gray-100">
+                <div class="relative">
+                  <i
+                    class="bi bi-search absolute left-3 top-1/2 -translate-y-1/2 text-gray-400 text-sm"
+                  ></i>
+                  <input
+                    [(ngModel)]="searchAgency"
+                    placeholder="ค้นหาหน่วยงาน..."
+                    class="w-full pl-9 pr-3 py-1.5 rounded-lg border border-gray-200 outline-none focus:border-[#F2CB05] focus:ring-2 focus:ring-[#F2CB05]/20 text-sm transition-all"
+                  />
+                </div>
+              </div>
+              <ul class="max-h-52 overflow-y-auto py-1">
+                <li
+                  *ngIf="!searchAgency"
+                  (click)="selectAgency(null)"
+                  class="px-4 py-2.5 cursor-pointer hover:bg-[#F2E7AC]/30 text-sm transition-colors"
+                  [class.text-[#F2CB05]]="!selectedAgency"
+                >
+                  หน่วยงานทั้งหมด
+                </li>
+                <li
+                  *ngFor="let org of filteredAgency()"
+                  (click)="selectAgency(org)"
+                  class="px-4 py-2.5 cursor-pointer hover:bg-[#F2E7AC]/30 text-sm transition-colors"
+                  [class.text-[#F2CB05]]="selectedAgency?.id === org.id"
+                  [class.font-medium]="selectedAgency?.id === org.id"
+                >
+                  {{ org.faculty }}
+                </li>
+              </ul>
+            </div>
+          </div>
+        </div>
+
+        <!-- ปี -->
+        <div class="flex flex-col md:flex-row gap-3 items-start md:items-center">
+          <label class="text-base text-gray-600 md:w-24 shrink-0">ปี (พ.ศ.)</label>
+          <div class="flex-1 relative font-light text-base w-full">
+            <button
+              type="button"
+              (click)="toggleDropdown('year', $event)"
+              class="w-full h-11 border border-gray-200 rounded-full px-5 flex justify-between items-center bg-gray-50 hover:border-[#F2CB05] transition-colors"
+            >
+              <span [class.text-gray-400]="!selectedYear">{{ selectedYear || "ทุกปี" }}</span>
+              <i
+                class="bi bi-chevron-down text-gray-400 transition-transform duration-200"
+                [class.rotate-180]="isOpen('year')"
+              ></i>
+            </button>
+            <div
+              *ngIf="isOpen('year')"
+              class="absolute z-50 w-full bg-white border border-gray-200 rounded-xl mt-1 shadow-lg overflow-hidden"
+              (click)="$event.stopPropagation()"
+            >
+              <ul class="max-h-52 overflow-y-auto py-1">
+                <li
+                  (click)="selectYear(null)"
+                  class="px-4 py-2.5 cursor-pointer hover:bg-[#F2E7AC]/30 text-sm transition-colors"
+                  [class.text-[#F2CB05]]="!selectedYear"
+                >
+                  ทุกปี
+                </li>
+                <li
+                  *ngFor="let year of thaiYears"
+                  (click)="selectYear(year)"
+                  class="px-4 py-2.5 cursor-pointer hover:bg-[#F2E7AC]/30 text-sm transition-colors"
+                  [class.text-[#F2CB05]]="selectedYear === year"
+                  [class.font-medium]="selectedYear === year"
+                >
+                  {{ year }}
+                </li>
+              </ul>
+            </div>
+          </div>
+        </div>
+
+        <!-- ช่วงวันที่ -->
+        <div class="flex flex-col md:flex-row gap-3 items-start md:items-center">
+          <label class="text-base text-gray-600 md:w-24 shrink-0">ช่วงวันที่</label>
+          <div
+            class="grid grid-cols-1 sm:grid-cols-[1fr_auto_1fr] gap-3 flex-1 w-full items-center"
+          >
+            <div class="relative font-light text-base">
+              <input
+                matInput
+                [matDatepicker]="startPicker"
+                [(ngModel)]="customDateStart"
+                placeholder="วันที่เริ่มต้น"
+                class="w-full h-11 border border-gray-200 rounded-full px-5 bg-gray-50 hover:border-[#F2CB05] focus:border-[#F2CB05] outline-none transition-colors text-sm text-gray-700"
+              />
+              <mat-datepicker-toggle
+                [for]="startPicker"
+                class="absolute right-2 top-1/2 -translate-y-1/2"
+              ></mat-datepicker-toggle>
+              <mat-datepicker #startPicker></mat-datepicker>
+            </div>
+            <div class="text-center text-sm text-gray-400">จนถึง</div>
+            <div class="relative font-light text-base">
+              <input
+                matInput
+                [matDatepicker]="endPicker"
+                [(ngModel)]="customDateEnd"
+                [min]="customDateStart"
+                placeholder="วันที่สิ้นสุด"
+                class="w-full h-11 border border-gray-200 rounded-full px-5 bg-gray-50 hover:border-[#F2CB05] focus:border-[#F2CB05] outline-none transition-colors text-sm text-gray-700"
+              />
+              <mat-datepicker-toggle
+                [for]="endPicker"
+                class="absolute right-2 top-1/2 -translate-y-1/2"
+              ></mat-datepicker-toggle>
+              <mat-datepicker #endPicker></mat-datepicker>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Buttons -->
+      <div class="flex flex-col-reverse sm:flex-row sm:justify-end gap-3 pt-2">
+        <button
+          (click)="clearFilter()"
+          [disabled]="loading || (!hasFilter && !isSearched)"
+          class="flex items-center justify-center gap-2 px-5 h-11 rounded-full text-sm border border-gray-200 hover:border-[#F2CB05] hover:bg-[#F2E7AC]/30 text-gray-600 transition-all cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
+        >
+          <i class="bi bi-x-circle text-base"></i>
+          ล้างการตั้งค่า
+        </button>
+        <button
+          (click)="search()"
+          [disabled]="loading"
+          class="flex items-center justify-center gap-2 h-11 bg-[#F2CB05] hover:bg-[#e0b800] text-[#394250] font-semibold px-8 rounded-full transition-all cursor-pointer disabled:opacity-70 disabled:cursor-not-allowed"
+        >
+          <i class="bi" [ngClass]="loading ? 'bi-arrow-clockwise animate-spin' : 'bi-search'"></i>
+          {{ loading ? "กำลังค้นหา..." : "ค้นหา" }}
+        </button>
+      </div>
+    </div>
+
+    <!-- ===== Loading ===== -->
+    <div
+      *ngIf="loading"
+      class="bg-white rounded-2xl shadow-sm border border-gray-100 p-10 md:p-16"
+    >
+      <div class="flex flex-col items-center justify-center gap-5">
+        <div class="relative w-20 h-20">
+          <div class="absolute inset-0 rounded-full border-4 border-gray-100"></div>
+          <div
+            class="absolute inset-0 rounded-full border-4 border-[#F2CB05] border-t-transparent animate-spin"
+          ></div>
+          <div class="absolute inset-0 flex items-center justify-center">
+            <i class="bi bi-people-fill text-[#F2CB05] text-2xl"></i>
+          </div>
+        </div>
+        <div class="text-center space-y-1">
+          <p class="text-lg md:text-xl font-semibold">กำลังค้นหาข้อมูล</p>
+          <p class="text-sm text-gray-500 font-light">โปรดรอสักครู่ ระบบกำลังประมวลผล...</p>
+        </div>
+      </div>
+    </div>
+
+    <!-- ===== ผลลัพธ์ (แสดงเมื่อกดค้นหาแล้วและไม่ loading) ===== -->
+    <ng-container *ngIf="isSearched && !loading">
+      <div class="space-y-6 md:space-y-8">
+        <!-- ===== KPI ===== -->
+        <div class="grid grid-cols-2 lg:grid-cols-4 gap-3 md:gap-4">
+          <div class="bg-white rounded-2xl shadow-sm border border-gray-100 p-4 md:p-5">
+            <div class="flex items-center justify-between">
+              <span class="text-sm text-gray-500">นักวิจัยทั้งหมด</span>
+              <span class="w-9 h-9 rounded-xl bg-[#394250]/10 flex items-center justify-center">
+                <i class="bi bi-people-fill text-[#394250]"></i>
+              </span>
+            </div>
+            <div class="text-3xl md:text-4xl font-bold text-black mt-3">
+              {{ totals.researchers | number }}
+            </div>
+            <div class="text-xs text-gray-400 font-light mt-1">
+              จาก {{ activeOrgCount | number }} หน่วยงาน
+            </div>
+          </div>
+          <div class="bg-white rounded-2xl shadow-sm border border-gray-100 p-4 md:p-5">
+            <div class="flex items-center justify-between">
+              <span class="text-sm text-gray-500">มีโครงการวิจัย</span>
+              <span class="w-9 h-9 rounded-xl bg-[#F2CB05]/15 flex items-center justify-center">
+                <i class="bi bi-kanban-fill text-[#d4b000]"></i>
+              </span>
+            </div>
+            <div class="text-3xl md:text-4xl font-bold text-black mt-3">
+              {{ totals.project | number }}
+            </div>
+            <div class="text-xs text-gray-400 font-light mt-1">
+              {{ percent(totals.project, totals.researchers) | number: "1.1-1" }}% ของนักวิจัย
+            </div>
+          </div>
+          <div class="bg-white rounded-2xl shadow-sm border border-gray-100 p-4 md:p-5">
+            <div class="flex items-center justify-between">
+              <span class="text-sm text-gray-500">มีบทความ</span>
+              <span class="w-9 h-9 rounded-xl bg-[#1A73E8]/10 flex items-center justify-center">
+                <i class="bi bi-journal-text text-[#1A73E8]"></i>
+              </span>
+            </div>
+            <div class="text-3xl md:text-4xl font-bold text-black mt-3">
+              {{ totals.article | number }}
+            </div>
+            <div class="text-xs text-gray-400 font-light mt-1">
+              {{ percent(totals.article, totals.researchers) | number: "1.1-1" }}% ของนักวิจัย
+            </div>
+          </div>
+          <div class="bg-white rounded-2xl shadow-sm border border-gray-100 p-4 md:p-5">
+            <div class="flex items-center justify-between">
+              <span class="text-sm text-gray-500">มีนวัตกรรม</span>
+              <span class="w-9 h-9 rounded-xl bg-[#00B894]/10 flex items-center justify-center">
+                <i class="bi bi-lightbulb-fill text-[#00B894]"></i>
+              </span>
+            </div>
+            <div class="text-3xl md:text-4xl font-bold text-black mt-3">
+              {{ totals.innovation | number }}
+            </div>
+            <div class="text-xs text-gray-400 font-light mt-1">
+              {{ percent(totals.innovation, totals.researchers) | number: "1.1-1" }}% ของนักวิจัย
+            </div>
+          </div>
+        </div>
+
+        <!-- ===== Table (ตามรูป) ===== -->
+        <div class="bg-white rounded-2xl shadow-sm border border-gray-100 overflow-hidden">
+          <div
+            class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 px-5 py-4 md:px-8 md:py-5 border-b border-gray-100"
+          >
+            <div class="flex items-center gap-3">
+              <div
+                class="w-10 h-10 rounded-xl bg-linear-to-br from-[#F2CB05] to-[#e0b800] flex items-center justify-center shadow-sm"
+              >
+                <i class="bi bi-building text-white"></i>
+              </div>
+              <div>
+                <h2 class="text-lg md:text-xl font-semibold">จำนวนนักวิจัยจำแนกตามหน่วยงาน</h2>
+                <p class="text-xs md:text-sm text-gray-500 font-light">
+                  หน่วย: คน · คนเดียวมีผลงานได้หลายประเภท ผลรวมแต่ละประเภทจึงอาจมากกว่าช่อง "รวม"
+                </p>
+              </div>
+            </div>
+            <label
+              *ngIf="emptyCount > 0"
+              class="inline-flex items-center gap-2 text-sm text-gray-500 font-light cursor-pointer select-none"
+            >
+              <input
+                type="checkbox"
+                [checked]="hideEmpty"
+                (change)="toggleHideEmpty()"
+                class="w-4 h-4 accent-[#F2CB05]"
+              />
+              ซ่อนหน่วยงานที่ไม่มีนักวิจัย ({{ emptyCount }})
+            </label>
+          </div>
+
+          <div class="overflow-x-auto px-2 md:px-6 pb-2">
+            <table class="w-full min-w-[640px] text-sm md:text-base">
+              <thead>
+                <tr class="border-b border-gray-200">
+                  <th class="py-4 px-3 text-left font-semibold text-black">
+                    <button
+                      (click)="sortBy('organization_name')"
+                      class="inline-flex items-center gap-1.5 cursor-pointer"
+                    >
+                      หน่วยงาน <i class="bi text-xs {{ sortIcon('organization_name') }}"></i>
+                    </button>
+                  </th>
+                  <th class="py-4 px-3 text-right font-semibold text-black w-[14%]">
+                    <button
+                      (click)="sortBy('project_count')"
+                      class="inline-flex items-center gap-1.5 cursor-pointer"
+                    >
+                      <i class="bi text-xs {{ sortIcon('project_count') }}"></i> โครงการ
+                    </button>
+                  </th>
+                  <th class="py-4 px-3 text-right font-semibold text-black w-[14%]">
+                    <button
+                      (click)="sortBy('article_count')"
+                      class="inline-flex items-center gap-1.5 cursor-pointer"
+                    >
+                      <i class="bi text-xs {{ sortIcon('article_count') }}"></i> บทความ
+                    </button>
+                  </th>
+                  <th class="py-4 px-3 text-right font-semibold text-black w-[14%]">
+                    <button
+                      (click)="sortBy('innovation_count')"
+                      class="inline-flex items-center gap-1.5 cursor-pointer"
+                    >
+                      <i class="bi text-xs {{ sortIcon('innovation_count') }}"></i> นวัตกรรม
+                    </button>
+                  </th>
+                  <th class="py-4 px-3 text-right font-semibold text-black w-[14%]">
+                    <button
+                      (click)="sortBy('total_researchers')"
+                      class="inline-flex items-center gap-1.5 cursor-pointer"
+                    >
+                      <i class="bi text-xs {{ sortIcon('total_researchers') }}"></i> รวม
+                    </button>
+                  </th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr
+                  *ngFor="let r of viewRows; trackBy: trackByOrg"
+                  class="border-b border-gray-100 hover:bg-yellow-50/40 transition-colors"
+                  [class.text-gray-400]="isEmpty(r)"
+                >
+                  <td class="py-4 px-3">
+                    <span [class.italic]="r.organization_id === null">
+                      {{ r.organization_name }}
+                    </span>
+                  </td>
+                  <td class="py-4 px-3 text-right tabular-nums font-light">
+                    {{ r.project_count | number }}
+                  </td>
+                  <td class="py-4 px-3 text-right tabular-nums font-light">
+                    {{ r.article_count | number }}
+                  </td>
+                  <td class="py-4 px-3 text-right tabular-nums font-light">
+                    {{ r.innovation_count | number }}
+                  </td>
+                  <td class="py-4 px-3 text-right tabular-nums font-semibold">
+                    {{ r.total_researchers | number }}
+                  </td>
+                </tr>
+
+                <tr *ngIf="viewRows.length === 0">
+                  <td colspan="5" class="p-10 text-center text-gray-400">
+                    <i class="bi bi-folder-x text-4xl block mb-2"></i>
+                    <span class="text-sm">ไม่พบข้อมูลตามเงื่อนไข</span>
+                  </td>
+                </tr>
+              </tbody>
+              <tfoot *ngIf="viewRows.length">
+                <tr class="bg-[#F2E7AC]/30 font-semibold text-black">
+                  <td class="py-4 px-3">รวมทั้งหมด</td>
+                  <td class="py-4 px-3 text-right tabular-nums">{{ totals.project | number }}</td>
+                  <td class="py-4 px-3 text-right tabular-nums">{{ totals.article | number }}</td>
+                  <td class="py-4 px-3 text-right tabular-nums">{{ totals.innovation | number }}</td>
+                  <td class="py-4 px-3 text-right tabular-nums">{{ totals.researchers | number }}</td>
+                </tr>
+              </tfoot>
+            </table>
+          </div>
+        </div>
+
+        <!-- ===== Chart ===== -->
+        <div
+          *ngIf="chartData.length"
+          class="bg-white rounded-2xl shadow-sm border border-gray-100 p-5 md:p-6"
+        >
+          <div class="flex items-center gap-3 pb-4 mb-4 border-b border-gray-100">
+            <div class="w-10 h-10 rounded-xl bg-[#394250] flex items-center justify-center">
+              <i class="bi bi-bar-chart-fill text-[#F2CB05]"></i>
+            </div>
+            <div>
+              <h2 class="text-lg md:text-xl font-semibold text-black">
+                เปรียบเทียบตามหน่วยงาน
+              </h2>
+              <p class="text-xs md:text-sm text-gray-500 font-light">
+                จำนวนนักวิจัย (คน) ที่มีผลงานแต่ละประเภท
+              </p>
+            </div>
+          </div>
+          <div class="w-full" [style.height.px]="chartHeight">
+            <ngx-charts-bar-horizontal-2d
+              [results]="chartData"
+              [scheme]="typeScheme"
+              [xAxis]="true"
+              [yAxis]="true"
+              [legend]="true"
+              [legendTitle]="''"
+              [legendPosition]="legendBelow"
+              [showXAxisLabel]="true"
+              xAxisLabel="จำนวนนักวิจัย (คน)"
+              [trimYAxisTicks]="true"
+              [maxYAxisTickLength]="24"
+              [groupPadding]="10"
+              [barPadding]="2"
+              [roundEdges]="true"
+              [showDataLabel]="true"
+            ></ngx-charts-bar-horizontal-2d>
+          </div>
+        </div>
+      </div>
+    </ng-container>
+  </div>
+</div>

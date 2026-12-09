@@ -1,0 +1,30 @@
+/* ฟอนต์ของกราฟให้ตรงกับหน้าเว็บ */
+:host ::ng-deep .ngx-charts text {
+  font-family: inherit;
+  fill: #6b7280;
+}
+
+:host ::ng-deep .ngx-charts .gridline-path {
+  stroke: #eef0f3;
+}
+
+:host ::ng-deep .chart-legend .legend-labels {
+  background: transparent !important;
+  text-align: center;
+}
+
+:host ::ng-deep .chart-legend .legend-label-text {
+  font-family: inherit;
+  color: #394250;
+}
+
+:host ::ng-deep .ngx-charts .textDataLabel {
+  font-size: 11px;
+  fill: #394250;
+}
+
+/* ปุ่มปฏิทินของ mat-datepicker ให้เข้ากับช่องกรอกแบบ rounded-full */
+:host ::ng-deep .mat-datepicker-toggle .mat-mdc-icon-button {
+  --mdc-icon-button-state-layer-size: 36px;
+  padding: 6px;
+}

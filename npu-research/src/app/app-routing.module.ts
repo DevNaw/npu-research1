@@ -62,6 +62,7 @@ import { ManageGrantsComponent } from './admin-pages/manage-grants/manage-grants
 import { GrantFundersComponent } from './admin-pages/grant-funders/grant-funders.component';
 import { CvComponent } from './user-pages/cv/cv.component';
 import { CollaboratorRecommendationComponent } from './user-pages/collaborator-recommendation/collaborator-recommendation.component';
+import { ResearcherStatisticsComponent } from './admin-pages/researcher-statistics/researcher-statistics.component';
 
 const routes: Routes = [
   { path: 'login', component: LoginComponent },
@@ -240,6 +241,7 @@ const routes: Routes = [
       // { path: 'grant-funders', component: GrantFundersComponent },
       // { path: 'cv', component: CvComponent },
       // { path: 'collaborator-recommendation', component: CollaboratorRecommendationComponent },
+      { path: 'researcher-statistics', component: ResearcherStatisticsComponent },
     ],
   },
 ];
